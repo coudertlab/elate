@@ -243,7 +243,7 @@ def make3DPlotPosNeg(func, legend='', width=600, height=600, npoints=200):
   print('</script>')
 
 
-def make3DPlot2(func, legend='', width=600, height=600, npoints=50):
+def make3DPlot2(func, legend='', width=600, height=600, npoints=200):
 
   u = np.linspace(0, np.pi, npoints)
   v = np.linspace(0, np.pi, npoints)
@@ -306,7 +306,7 @@ def make3DPlot2(func, legend='', width=600, height=600, npoints=50):
   print('</script>')
 
 
-def make3DPlot3(func, legend='', width=600, height=600, npoints=50):
+def make3DPlot3(func, legend='', width=600, height=600, npoints=200):
 
   str1 = legend.split("\'")[0]
   str2 = legend.split("\'")[1]
@@ -403,7 +403,7 @@ def writePolarPlotData(dataX, dataY, suffix):
 
 
 
-def makePolarPlot(func, maxrad, legend='', p='xy', width=300, height=300, npoints=90, color='#009010', linewidth=2):
+def makePolarPlot(func, maxrad, legend='', p='xy', width=300, height=300, npoints=180, color='#009010', linewidth=2):
 
     i = random.randint(0, 100000)
     print('<div class="plot">')
@@ -426,7 +426,7 @@ def makePolarPlot(func, maxrad, legend='', p='xy', width=300, height=300, npoint
     print("b.create('curve', [dataX,dataY], {strokeColor:'%s', strokeWidth: %d});" % (color, linewidth))
     print('</script>')
 
-def makePolarPlotPosNeg(func, maxrad, legend='', p='xy', width=300, height=300, npoints=90, linewidth=2):
+def makePolarPlotPosNeg(func, maxrad, legend='', p='xy', width=300, height=300, npoints=180, linewidth=2):
     i = random.randint(0, 100000)
     print('<div class="plot">')
     print('<div id="box%d" class="jxgbox" style="width: %dpx; height: %dpx; display:inline-block;"></div>' % (i, width, height))
@@ -457,7 +457,7 @@ def makePolarPlotPosNeg(func, maxrad, legend='', p='xy', width=300, height=300, 
     print("b.create('curve', [dataX2,dataY2], {strokeColor:'red', strokeWidth: %d});" % (linewidth))
     print('</script>')
 
-def makePolarPlot2(func, maxrad, legend='', p='xy', width=300, height=300, npoints=61, linewidth=2):
+def makePolarPlot2(func, maxrad, legend='', p='xy', width=300, height=300, npoints=180, linewidth=2):
     i = random.randint(0, 100000)
     print('<div class="plot">')
     print('<div id="box%d" class="jxgbox" style="width: %dpx; height: %dpx; display:inline-block;"></div>' % (i, width, height))
@@ -486,7 +486,7 @@ def makePolarPlot2(func, maxrad, legend='', p='xy', width=300, height=300, npoin
     print("b.create('curve', [dataX2,dataY2], {strokeColor:'blue', strokeWidth: %d});" % (linewidth))
     print('</script>')
 
-def makePolarPlot3(func, maxrad, legend='', p='xy', width=300, height=300, npoints=61, linewidth=2):
+def makePolarPlot3(func, maxrad, legend='', p='xy', width=300, height=300, npoints=180, linewidth=2):
     i = random.randint(0, 100000)
     print('<div class="plot">')
     print('<div id="box%d" class="jxgbox" style="width: %dpx; height: %dpx; display:inline-block;"></div>' % (i, width, height))
