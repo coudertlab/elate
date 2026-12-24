@@ -53,6 +53,42 @@ def maximize(func, dim):
     return (res[0], -res[1])
 
 
+def transverse_extrema(func):
+    """Return (minimum, maximum, chi_min, chi_max) for 1/G or Poisson's
+    ratio as a function of chi.
+
+    For a fixed loading direction a, the transverse unit vector is
+    b = u cos(chi) + v sin(chi), with u and v orthonormal and normal to a.
+    Writing S for the compliance tensor, we have
+
+        1/G = 4 S(a,b,a,b)    and    nu = -S(a,a,b,b) / S(a,a,a,a).
+
+    Both expressions are quadratic in b since the denominator of nu
+    depends only on a. The double-angle identities therefore give
+
+        f(chi) = A + B cos(2 chi) + C sin(2 chi).
+
+    Values at 0, pi/4 and pi/2 are A+B, A+C and A-B, respectively.
+    The extrema are A +/- hypot(B, C). The maximum occurs when 2 chi
+    equals atan2(C, B), and the minimum is pi/2 away in chi.
+    """
+    f0 = float(func(0.0))
+    f45 = float(func(math.pi / 4))
+    f90 = float(func(math.pi / 2))
+    A = (f0 + f90) / 2
+    B = (f0 - f90) / 2
+    C = f45 - A
+    radius = math.hypot(B, C)
+
+    # If the variation is just roundoff, any pair of orthogonal axes will do.
+    if radius <= 1e-14 * abs(A):
+        return A, A, 0.0, math.pi / 2
+
+    chi_max = (math.atan2(C, B) / 2) % math.pi
+    chi_min = (chi_max + math.pi / 2) % math.pi
+    return A - radius, A + radius, chi_min, chi_max
+
+
 class Elastic:
     """
     An elastic tensor, along with methods to access it.
@@ -236,38 +272,24 @@ class Elastic:
         return np.sort(np.linalg.eig(self.CVoigt)[0])
 
     def shear2D(self, x):
-        ftol = 0.001
-        xtol = 0.01
-        def func1(z): return self.shear([x[0], x[1], z[0]])
-        r1 = optimize.minimize(func1, np.pi/2.0, args=(), method = 'Powell', options={"xtol":xtol, "ftol":ftol})
-        def func2(z): return -self.shear([x[0], x[1], z[0]])
-        r2 = optimize.minimize(func2, np.pi/2.0, args=(), method = 'Powell', options={"xtol":xtol, "ftol":ftol})
-        return (float(r1.fun), -float(r2.fun))
+        return self.shear3D(x[0], x[1])[:2]
 
     def shear3D(self, x, y, guess1 = np.pi/2.0, guess2 = np.pi/2.0):
-        tol = 0.0005
-        def func1(z): return self.shear([x, y, z[0]])
-        r1 = optimize.minimize(func1, guess1, args=(), method = 'L-BFGS-B')
-        def func2(z): return -self.shear([x, y, z[0]])
-        r2 = optimize.minimize(func2, guess2, args=(), method = 'L-BFGS-B')
-        return (float(r1.fun), -float(r2.fun), float(r1.x[0]), float(r2.x[0]))
+        """Return shear extrema and angles. Initial guesses are ignored."""
+        smin, smax, chi_min, chi_max = transverse_extrema(
+            lambda chi: 1 / self.shear([x, y, chi]))
+        # Inverting the positive shear compliance exchanges the extrema.
+        return 1 / smax, 1 / smin, chi_max, chi_min
 
     def Poisson2D(self, x):
-        ftol = 0.001
-        xtol = 0.01
-        def func1(z): return self.Poisson([x[0], x[1], z[0]])
-        r1 = optimize.minimize(func1, np.pi/2.0, args=(), method = 'Powell', options={"xtol":xtol, "ftol":ftol})
-        def func2(z): return -self.Poisson([x[0], x[1], z[0]])
-        r2 = optimize.minimize(func2, np.pi/2.0, args=(), method = 'Powell', options={"xtol":xtol, "ftol":ftol})
-        return (min(0,float(r1.fun)), max(0,float(r1.fun)), -float(r2.fun))
+        return self.Poisson3D(x[0], x[1])[:3]
 
     def Poisson3D(self, x, y, guess1 = np.pi/2.0, guess2 = np.pi/2.0):
-        tol = 0.005
-        def func1(z): return self.Poisson([x, y, z[0]])
-        r1 = optimize.minimize(func1, guess1, args=(), method = 'L-BFGS-B')
-        def func2(z): return -self.Poisson([x, y, z[0]])
-        r2 = optimize.minimize(func2, guess2, args=(), method = 'L-BFGS-B')
-        return (min(0,float(r1.fun)), max(0,float(r1.fun)), -float(r2.fun), float(r1.x[0]), float(r2.x[0]))
+        """Return Poisson's ratio extrema and angles. Initial guesses are ignored."""
+        pmin, pmax, chi_min, chi_max = transverse_extrema(
+            lambda chi: self.Poisson([x, y, chi]))
+        # The plots show negative and positive minima on separate surfaces.
+        return min(0, pmin), max(0, pmin), pmax, chi_min, chi_max
 
 
 class ElasticOrtho(Elastic):
