@@ -269,7 +269,7 @@ class Elastic:
                  [KH, 1/(1/(3*GH) + 1/(9*KH)), GH, (1 - 3*GH/(3*KH+GH))/2] ]
 
     def eigenvalues(self):
-        return np.sort(np.linalg.eig(self.CVoigt)[0])
+        return np.linalg.eigvalsh(self.CVoigt)
 
     def shear2D(self, x):
         return self.shear3D(x[0], x[1])[:2]
@@ -505,4 +505,4 @@ class Elastic2D:
         return -num/denom
 
     def eigenvalues(self):
-        return np.sort(np.linalg.eig(self.CVoigt)[0])
+        return np.linalg.eigvalsh(self.CVoigt)
