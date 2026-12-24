@@ -478,8 +478,8 @@ class Elastic2D:
                + self.s26*(ct**3*st - st**3*ct))
         denom = ((2*self.s12 + self.s66)*ct**2*st**2
                  + self.s11*ct**4 + self.s22*st**4
-                 + 2*self.s16*st**3*ct
-                 + 2*self.s26*ct**3*st)
+                 + 2*self.s16*ct**3*st
+                 + 2*self.s26*st**3*ct)
         return -num/denom
 
     def eigenvalues(self):
