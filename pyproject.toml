@@ -1,6 +1,6 @@
 [project]
 name = "ELATE"
-version = "2025.08.26"
+version = "2026.12.24"
 authors = [
   { name="François-Xavier Coudert", email="fxcoudert@gmail.com" },
   { name="Romain Gaillac" },

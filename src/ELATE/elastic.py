@@ -7,7 +7,7 @@ import numpy as np
 from scipy import optimize
 
 __author__ = "Romain Gaillac and François-Xavier Coudert"
-__version__ = "2025.08.26"
+__version__ = "2026.12.24"
 __license__ = "MIT"
 
 
