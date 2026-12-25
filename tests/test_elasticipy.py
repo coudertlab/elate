@@ -1,23 +1,19 @@
 from math import acos, pi, sqrt
 
 import pytest
+from elasticipy.spherical_function import sph2cart
 from elasticipy.tensors.elasticity import StiffnessTensor
 from numpy.testing import assert_allclose
 
 from ELATE import Elastic, ElasticOrtho
+from ELATE.elastic import dirVec, dirVec1, dirVec2
 from ELATE.refdata import examples_3D
 
 
 # Keep the expected ElasticOrtho cases independent of isOrthorhombic().
 ORTHO_EXAMPLES = ("FAU", "MIL-53", "ZnO", "TiO2")
 
-
-@pytest.mark.parametrize(
-    "name, implementation",
-    [(name, Elastic) for name in examples_3D] +
-    [(name, ElasticOrtho) for name in ORTHO_EXAMPLES],
-)
-@pytest.mark.parametrize("theta, phi, chi", [
+DIRECTIONS = [
     pytest.param(pi / 2, 0, pi / 2, id="x-y"),
     pytest.param(pi / 2, pi / 2, 0, id="y-z"),
     pytest.param(0, 0, 0, id="z-x"),
@@ -26,7 +22,23 @@ ORTHO_EXAMPLES = ("FAU", "MIL-53", "ZnO", "TiO2")
     pytest.param(0.37, 1.24, 0.63, id="oblique-1"),
     pytest.param(1.13, 2.71, 2.08, id="oblique-2"),
     pytest.param(2.31, 5.12, 1.94, id="oblique-3"),
-])
+]
+
+
+@pytest.mark.parametrize("theta, phi, chi", DIRECTIONS)
+def test_direction_vectors_against_elasticipy(theta, phi, chi):
+    u, v = sph2cart(phi, theta, pi / 2 - chi)
+    assert_allclose(dirVec(theta, phi), u[0], atol=1e-14, rtol=0)
+    assert_allclose(dirVec1(theta, phi, chi), u[0], atol=1e-14, rtol=0)
+    assert_allclose(dirVec2(theta, phi, chi), v[0], atol=1e-14, rtol=0)
+
+
+@pytest.mark.parametrize(
+    "name, implementation",
+    [(name, Elastic) for name in examples_3D] +
+    [(name, ElasticOrtho) for name in ORTHO_EXAMPLES],
+)
+@pytest.mark.parametrize("theta, phi, chi", DIRECTIONS)
 def test_directional_properties_against_elasticipy(name, implementation, theta, phi, chi):
     tensor = implementation(examples_3D[name])
     reference = StiffnessTensor(tensor.CVoigt)
@@ -37,10 +49,32 @@ def test_directional_properties_against_elasticipy(name, implementation, theta, 
     angles = (theta, phi, chi)
     psi = pi / 2 - chi
 
-    assert_allclose(tensor.Young(direction), reference.Young_modulus.eval_spherical(phi, theta), rtol=1e-10)
+    young = reference.Young_modulus.eval_spherical(phi, theta)
+    assert_allclose(tensor.Young(direction), young, rtol=1e-10)
+    assert_allclose(tensor.Young_2(theta, phi), young, rtol=1e-10)
     assert_allclose(tensor.shear(angles), reference.shear_modulus.eval_spherical(phi, theta, psi), rtol=1e-10)
     assert_allclose(tensor.Poisson(angles), reference.Poisson_ratio.eval_spherical(phi, theta, psi), rtol=1e-10)
 
     # ELATE reports linear compressibility in TPa^-1 for stiffnesses in GPa.
-    lc = reference.linear_compressibility.eval_spherical(phi, theta)
-    assert_allclose(tensor.LC(direction), 1000 * lc, rtol=1e-10)
+    lc = 1000 * reference.linear_compressibility.eval_spherical(phi, theta)
+    assert_allclose(tensor.LC(direction), lc, rtol=1e-10)
+    assert_allclose(tensor.LC_2(theta, phi), lc, rtol=1e-10)
+
+
+@pytest.mark.parametrize("name", examples_3D)
+def test_averages_against_elasticipy(name):
+    tensor = Elastic(examples_3D[name])
+    reference = StiffnessTensor(tensor.CVoigt)
+
+    # Each average is isotropic, so any orthogonal pair of directions will do.
+    x, y = [1, 0, 0], [0, 1, 0]
+    expected = []
+    for avg in (reference.Voigt_average(), reference.Reuss_average(), reference.Hill_average()):
+        expected.append([
+            avg.bulk_modulus,
+            avg.Young_modulus.eval(x),
+            avg.shear_modulus.eval(x, y),
+            avg.Poisson_ratio.eval(x, y),
+        ])
+
+    assert_allclose(tensor.averages(), expected, rtol=1e-10)
