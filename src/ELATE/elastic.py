@@ -39,11 +39,12 @@ def minimize(func, dim):
     elif dim == 3:
         # Mechanical properties are centrosymmetric so we reduce the range for phi and chi
         r = ((0, np.pi), (0, np.pi), (0, np.pi))
-        n = 10
+        n = 20
 
-    # With good heuristics for our number of points, brute-force is not too bad
-    # because we are in low dimension.
-    return optimize.brute(func, r, Ns=n, full_output=True, finish=optimize.fmin)[0:2]
+    # Refine the best grid point explicitly so we can tighten both tolerances.
+    # The default stopping criteria can miss shallow extrema.
+    x0 = optimize.brute(func, r, Ns=n, finish=None)
+    return optimize.fmin(func, x0, xtol=1e-6, ftol=1e-8, full_output=True, disp=False)[:2]
 
 
 def maximize(func, dim):
