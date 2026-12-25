@@ -809,14 +809,10 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
         print('No further analysis will be performed.</div>')
         return finishWebPage(outbuffer)
 
-    minE = elastic.minimize(elas.Young, 2)
-    maxE = elastic.maximize(elas.Young, 2)
-    minLC = elastic.minimize(elas.LC, 2)
-    maxLC = elastic.maximize(elas.LC, 2)
-    minG = elastic.minimize(elas.shear, 3)
-    maxG = elastic.maximize(elas.shear, 3)
-    minNu = elastic.minimize(elas.Poisson, 3)
-    maxNu = elastic.maximize(elas.Poisson, 3)
+    minE, maxE = elastic.minmax(elas.Young, 2)
+    minLC, maxLC = elastic.minmax(elas.LC, 2)
+    minG, maxG = elastic.minmax(elas.shear, 3)
+    minNu, maxNu = elastic.minmax(elas.Poisson, 3)
 
     print("""<h3>Variations of the elastic moduli</h3>
                 <table>

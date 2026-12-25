@@ -30,28 +30,84 @@ def dirVec2(theta, phi, chi):
 
 # Functions to minimize/maximize
 def minimize(func, dim):
-    """Find the global minimum of a function with 2 (theta, phi) or 3 (theta, phi, chi) parameters"""
-
-    if dim == 2:
-        # Mechanical properties are centrosymmetric so we reduce the range for phi
-        r = ((0, np.pi), (0, np.pi))
-        n = 25
-    elif dim == 3:
-        # Mechanical properties are centrosymmetric so we reduce the range for phi and chi
-        r = ((0, np.pi), (0, np.pi), (0, np.pi))
-        n = 20
-
-    # Refine the best grid point explicitly so we can tighten both tolerances.
-    # The default stopping criteria can miss shallow extrema.
-    x0 = optimize.brute(func, r, Ns=n, finish=None)
-    return optimize.fmin(func, x0, xtol=1e-6, ftol=1e-8, full_output=True, disp=False)[:2]
+    """Return (angles, value) for the minimum of a directional property."""
+    return _extrema(func, dim, (1,))[0]
 
 
 def maximize(func, dim):
-    """Find the global maximum of a function with 2 (theta, phi) or 3 (theta, phi, chi) parameters"""
+    """Return (angles, value) for the maximum of a directional property."""
+    return _extrema(func, dim, (-1,))[0]
 
-    res = minimize(lambda x: -func(x), dim)
-    return (res[0], -res[1])
+
+def minmax(func, dim):
+    """Return the (angles, value) pairs for the minimum and maximum.
+
+    For tensor.shear and tensor.Poisson the two searches share one grid of
+    loading directions. Both return all three angles, including chi.
+    """
+    return _extrema(func, dim, (1, -1))
+
+
+def _extrema(func, dim, signs):
+    # Minimize f for sign +1 and -f for sign -1.
+    if dim not in (2, 3):
+        raise ValueError("Expected two or three angles")
+
+    # Use the analytical reduction only for the two known tensor methods.
+    tensor = getattr(func, "__self__", None)
+    if dim == 3 and isinstance(tensor, Elastic):
+        if func == tensor.shear:
+            return _transverse_search(tensor.shear3D, signs)
+        if func == tensor.Poisson:
+            return _transverse_search(tensor._poisson_bounds, signs)
+
+    # Retain the full grid search for other functions of two or three angles.
+    def search(sign):
+        def objective(x):
+            return sign * func(x)
+
+        x0 = optimize.brute(objective, ((0, np.pi),) * dim, Ns=25 if dim == 2 else 20, finish=None)
+        x, value = _refine(objective, x0)
+        return x, sign * value
+
+    return tuple(search(sign) for sign in signs)
+
+
+def _refine(func, x0):
+    # The default stopping criteria can miss shallow extrema.
+    return optimize.fmin(func, x0, xtol=1e-6, ftol=1e-8, full_output=True, disp=False)[:2]
+
+
+def _transverse_search(bounds, signs):
+    """Optimize over (theta, phi), solving for chi at each loading direction."""
+    # min over all three angles = min over loading directions of the transverse
+    # minimum, and likewise for the maximum. Each call gives both bounds.
+    angles, step = np.linspace(0, np.pi, 25, retstep=True)
+    grid = [(theta, phi) for theta in angles for phi in angles]
+    values = np.array([bounds(*x)[:2] for x in grid])
+    axes = np.array([dirVec(*x) for x in grid])
+    cutoff = math.cos(2 * step)
+
+    def search(sign):
+        index = 0 if sign == 1 else 1
+
+        def objective(x):
+            return sign * bounds(*x)[index]
+
+        # A single start can miss a competing extremum (e.g. minimum nu for NSI).
+        # Exclude axes within two grid steps of each start, including antipodes.
+        scores = sign * values[:, index]
+        candidates = []
+        for _ in range(3):
+            j = scores.argmin()
+            candidates.append(_refine(objective, grid[j]))
+            scores[np.abs(axes @ axes[j]) > cutoff] = np.inf
+
+        x, value = min(candidates, key=lambda result: result[1])
+        chi = bounds(*x)[index + 2]
+        return np.append(x, chi), sign * value
+
+    return tuple(search(sign) for sign in signs)
 
 
 def transverse_extrema(func):
@@ -285,10 +341,12 @@ class Elastic:
     def Poisson2D(self, x):
         return self.Poisson3D(x[0], x[1])[:3]
 
+    def _poisson_bounds(self, x, y):
+        return transverse_extrema(lambda chi: self.Poisson([x, y, chi]))
+
     def Poisson3D(self, x, y, guess1 = np.pi/2.0, guess2 = np.pi/2.0):
         """Return Poisson's ratio extrema and angles. Initial guesses are ignored."""
-        pmin, pmax, chi_min, chi_max = transverse_extrema(
-            lambda chi: self.Poisson([x, y, chi]))
+        pmin, pmax, chi_min, chi_max = self._poisson_bounds(x, y)
         # The plots show negative and positive minima on separate surfaces.
         return min(0, pmin), max(0, pmin), pmax, chi_min, chi_max
 
