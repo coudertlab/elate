@@ -7,7 +7,7 @@ from elasticipy.tensors.elasticity import StiffnessTensor
 from numpy.testing import assert_allclose
 from scipy.optimize import minimize_scalar
 
-from ELATE import Elastic, ElasticOrtho
+from ELATE import Bounds, Elastic, ElasticOrtho
 from ELATE.elastic import dirVec, dirVec1, dirVec2
 from ELATE.refdata import examples_3D
 
@@ -100,14 +100,17 @@ def numerical_extrema(func):
     return refine(np.argmin(samples), 1), refine(np.argmax(samples), -1)
 
 
-def check_extremal_angles(func, angles, expected):
+def check_bounds(func, bounds):
+    assert isinstance(bounds, Bounds)
+    expected = numerical_extrema(func)
+    assert_allclose([bounds.minimum, bounds.maximum], expected, rtol=1e-10, atol=1e-12)
+
     # Equivalent axes and flat extrema need not give the same angles as SciPy.
-    chi_min, chi_max = angles
-    assert abs(cos(chi_max - chi_min)) < 1e-12
-    assert_allclose([func(chi_min), func(chi_max)], expected, rtol=1e-10, atol=1e-12)
+    assert abs(cos(bounds.chi_max - bounds.chi_min)) < 1e-12
+    assert_allclose([func(bounds.chi_min), func(bounds.chi_max)], expected, rtol=1e-10, atol=1e-12)
 
 
-def check_transverse_extrema(tensor, theta, phi, chi):
+def check_transverse_extrema(tensor, theta, phi):
     reference = StiffnessTensor(tensor.CVoigt)
     shear = reference.shear_modulus
     poisson = reference.Poisson_ratio
@@ -118,28 +121,15 @@ def check_transverse_extrema(tensor, theta, phi, chi):
     def nu(angle):
         return poisson.eval_spherical(phi, theta, pi / 2 - angle)
 
-    # The 3D plots supply initial guesses. The reference search ignores them.
-    guesses = (chi, (chi + pi / 2) % pi)
-    expected_g = numerical_extrema(g)
-    shear_3d = tensor.shear3D(theta, phi, *guesses)
-    assert_allclose(tensor.shear2D((theta, phi)), expected_g, rtol=1e-10)
-    assert_allclose(shear_3d[:2], expected_g, rtol=1e-10)
-    check_extremal_angles(g, shear_3d[2:], expected_g)
-
-    # The plots split negative and positive minima into separate surfaces.
-    nu_min, nu_max = numerical_extrema(nu)
-    expected_nu = (min(nu_min, 0), max(nu_min, 0), nu_max)
-    poisson_3d = tensor.Poisson3D(theta, phi, *guesses)
-    assert_allclose(tensor.Poisson2D((theta, phi)), expected_nu, rtol=1e-10, atol=1e-12)
-    assert_allclose(poisson_3d[:3], expected_nu, rtol=1e-10, atol=1e-12)
-    check_extremal_angles(nu, poisson_3d[3:], (nu_min, nu_max))
+    check_bounds(g, tensor.shear_bounds(theta, phi))
+    check_bounds(nu, tensor.poisson_bounds(theta, phi))
 
 
 @pytest.mark.parametrize("name, implementation", TENSORS)
-@pytest.mark.parametrize("theta, phi, chi", DIRECTIONS)
-def test_transverse_extrema_against_elasticipy(name, implementation, theta, phi, chi):
+@pytest.mark.parametrize("theta, phi, _chi", DIRECTIONS)
+def test_transverse_extrema_against_elasticipy(name, implementation, theta, phi, _chi):
     tensor = implementation(examples_3D[name])
-    check_transverse_extrema(tensor, theta, phi, chi)
+    check_transverse_extrema(tensor, theta, phi)
 
 
 @pytest.mark.parametrize("implementation", [Elastic, ElasticOrtho])
@@ -150,4 +140,4 @@ def test_isotropic_transverse_extrema(implementation):
     tensor = Elastic(matrix)
     if implementation is ElasticOrtho:
         tensor = ElasticOrtho(tensor)
-    check_transverse_extrema(tensor, 0.37, 1.24, 0.63)
+    check_transverse_extrema(tensor, 0.37, 1.24)

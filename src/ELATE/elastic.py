@@ -2,6 +2,7 @@
 
 import json
 import math
+from typing import NamedTuple
 
 import numpy as np
 from scipy import optimize
@@ -57,9 +58,9 @@ def _extrema(func, dim, signs):
     tensor = getattr(func, "__self__", None)
     if dim == 3 and isinstance(tensor, Elastic):
         if func == tensor.shear:
-            return _transverse_search(tensor.shear3D, signs)
+            return _transverse_search(tensor.shear_bounds, signs)
         if func == tensor.Poisson:
-            return _transverse_search(tensor._poisson_bounds, signs)
+            return _transverse_search(tensor.poisson_bounds, signs)
 
     # Retain the full grid search for other functions of two or three angles.
     def search(sign):
@@ -84,19 +85,20 @@ def _transverse_search(bounds, signs):
     # minimum, and likewise for the maximum. Each call gives both bounds.
     angles, step = np.linspace(0, np.pi, 25, retstep=True)
     grid = [(theta, phi) for theta in angles for phi in angles]
-    values = np.array([bounds(*x)[:2] for x in grid])
+    samples = [bounds(*x) for x in grid]
     axes = np.array([dirVec(*x) for x in grid])
     cutoff = math.cos(2 * step)
 
     def search(sign):
-        index = 0 if sign == 1 else 1
+        def score(b):
+            return b.minimum if sign == 1 else -b.maximum
 
         def objective(x):
-            return sign * bounds(*x)[index]
+            return score(bounds(*x))
 
         # A single start can miss a competing extremum (e.g. minimum nu for NSI).
         # Exclude axes within two grid steps of each start, including antipodes.
-        scores = sign * values[:, index]
+        scores = np.array([score(b) for b in samples])
         candidates = []
         for _ in range(3):
             j = scores.argmin()
@@ -104,15 +106,24 @@ def _transverse_search(bounds, signs):
             scores[np.abs(axes @ axes[j]) > cutoff] = np.inf
 
         x, value = min(candidates, key=lambda result: result[1])
-        chi = bounds(*x)[index + 2]
+        b = bounds(*x)
+        chi = b.chi_min if sign == 1 else b.chi_max
         return np.append(x, chi), sign * value
 
     return tuple(search(sign) for sign in signs)
 
 
-def transverse_extrema(func):
-    """Return (minimum, maximum, chi_min, chi_max) for 1/G or Poisson's
-    ratio as a function of chi.
+class Bounds(NamedTuple):
+    """Transverse extrema and the angles chi (in radians) at which they occur."""
+
+    minimum: float
+    maximum: float
+    chi_min: float
+    chi_max: float
+
+
+def transverse_extrema(func) -> Bounds:
+    """Return the bounds of 1/G or Poisson's ratio as a function of chi.
 
     For a fixed loading direction a, the transverse unit vector is
     b = u cos(chi) + v sin(chi), with u and v orthonormal and normal to a.
@@ -139,11 +150,11 @@ def transverse_extrema(func):
 
     # If the variation is just roundoff, any pair of orthogonal axes will do.
     if radius <= 1e-14 * abs(A):
-        return A, A, 0.0, math.pi / 2
+        return Bounds(A, A, 0.0, math.pi / 2)
 
     chi_max = (math.atan2(C, B) / 2) % math.pi
     chi_min = (chi_max + math.pi / 2) % math.pi
-    return A - radius, A + radius, chi_min, chi_max
+    return Bounds(A - radius, A + radius, chi_min, chi_max)
 
 
 class Elastic:
@@ -328,27 +339,15 @@ class Elastic:
     def eigenvalues(self):
         return np.linalg.eigvalsh(self.CVoigt)
 
-    def shear2D(self, x):
-        return self.shear3D(x[0], x[1])[:2]
-
-    def shear3D(self, x, y, guess1 = np.pi/2.0, guess2 = np.pi/2.0):
-        """Return shear extrema and angles. Initial guesses are ignored."""
-        smin, smax, chi_min, chi_max = transverse_extrema(
-            lambda chi: 1 / self.shear([x, y, chi]))
+    def shear_bounds(self, theta, phi) -> Bounds:
+        """Extrema of the shear modulus over chi for fixed theta and phi (radians)."""
+        s = transverse_extrema(lambda chi: 1 / self.shear([theta, phi, chi]))
         # Inverting the positive shear compliance exchanges the extrema.
-        return 1 / smax, 1 / smin, chi_max, chi_min
+        return Bounds(1 / s.maximum, 1 / s.minimum, s.chi_max, s.chi_min)
 
-    def Poisson2D(self, x):
-        return self.Poisson3D(x[0], x[1])[:3]
-
-    def _poisson_bounds(self, x, y):
-        return transverse_extrema(lambda chi: self.Poisson([x, y, chi]))
-
-    def Poisson3D(self, x, y, guess1 = np.pi/2.0, guess2 = np.pi/2.0):
-        """Return Poisson's ratio extrema and angles. Initial guesses are ignored."""
-        pmin, pmax, chi_min, chi_max = self._poisson_bounds(x, y)
-        # The plots show negative and positive minima on separate surfaces.
-        return min(0, pmin), max(0, pmin), pmax, chi_min, chi_max
+    def poisson_bounds(self, theta, phi) -> Bounds:
+        """Extrema of Poisson's ratio over chi for fixed theta and phi (radians)."""
+        return transverse_extrema(lambda chi: self.Poisson([theta, phi, chi]))
 
 
 class ElasticOrtho(Elastic):

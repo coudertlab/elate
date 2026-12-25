@@ -260,34 +260,26 @@ def make3DPlot2(func, legend='', width=600, height=600, npoints=200):
   dataZ2 = [[0.0 for i in range(len(v))] for j in range(len(u))]
   dataR2 = [["0.0" for i in range(len(v))] for j in range(len(u))]
 
-  count = 0
-  r = [0.0,0.0,np.pi/2.0,np.pi/2.0]
   for cu in range(len(u)):
     for cv in range(len(v)):
-
-      r = func(u[cu],v[cv],r[2],r[3])
+      bounds = func(u[cu], v[cv])
       z = np.cos(u[cu])
       x = np.sin(u[cu]) * np.cos(v[cv])
       y = np.sin(u[cu]) * np.sin(v[cv])
 
-      r1_tmp = r[0]
-      z1 = r1_tmp * z
-      x1 = r1_tmp * x
-      y1 = r1_tmp * y
-      dataX1[cu][cv] = x1
-      dataY1[cu][cv] = y1
-      dataZ1[cu][cv] = z1
-      dataR1[cu][cv] = "'"+"G'"+"+'min'.sub()+"+"' = "+str(float(int(10*r1_tmp))/10.0)+"GPa, "+"\u03B8 = "+str(float(int(10*u[cu]*180/np.pi))/10.0)+"\u00B0, "+"\u03c6 = "+str(float(int(10*v[cv]*180/np.pi))/10.0)+"\u00B0'"
+      theta = int(10 * u[cu] * 180 / np.pi) / 10
+      phi = int(10 * v[cv] * 180 / np.pi) / 10
+      angles = f"θ = {theta}°, φ = {phi}°"
 
-      r2_tmp = r[1]
-      z2 = r2_tmp * z
-      x2 = r2_tmp * x
-      y2 = r2_tmp * y
-      dataX2[cu][cv] = x2
-      dataY2[cu][cv] = y2
-      dataZ2[cu][cv] = z2
-      dataR2[cu][cv] = "'"+"G'"+"+'max'.sub()+"+"' = "+str(float(int(10*r1_tmp))/10.0)+"GPa, "+"\u03B8 = "+str(float(int(10*u[cu]*180/np.pi))/10.0)+"\u00B0, "+"\u03c6 = "+str(float(int(10*v[cv]*180/np.pi))/10.0)+"\u00B0'"
-      count = count+1
+      dataX1[cu][cv] = bounds.minimum * x
+      dataY1[cu][cv] = bounds.minimum * y
+      dataZ1[cu][cv] = bounds.minimum * z
+      dataR1[cu][cv] = f"'G'+'min'.sub()+' = {int(10 * bounds.minimum) / 10}GPa, {angles}'"
+
+      dataX2[cu][cv] = bounds.maximum * x
+      dataY2[cu][cv] = bounds.maximum * y
+      dataZ2[cu][cv] = bounds.maximum * z
+      dataR2[cu][cv] = f"'G'+'max'.sub()+' = {int(10 * bounds.maximum) / 10}GPa, {angles}'"
 
   i = random.randint(0, 100000)
   print('<div class="plot3D">')
@@ -304,6 +296,11 @@ def make3DPlot2(func, legend='', width=600, height=600, npoints=200):
   print(json.dumps(layout, indent=3).replace('\\\\','\\').replace('\"','') + ";")
   print("Plotly.newPlot('box%d',data,layout);" % (i))
   print('</script>')
+
+
+def _poisson_radii(bounds):
+    """Split the minimum by sign for the red and green plots. Keep the maximum in blue."""
+    return min(0, bounds.minimum), max(0, bounds.minimum), bounds.maximum
 
 
 def make3DPlot3(func, legend='', width=600, height=600, npoints=200):
@@ -331,39 +328,27 @@ def make3DPlot3(func, legend='', width=600, height=600, npoints=200):
   dataZ3 = [[0.0 for i in range(len(v))] for j in range(len(u))]
   dataR3 = [["0.0" for i in range(len(v))] for j in range(len(u))]
 
-  count = 0
-  r = [0.0, 0.0, 0.0, np.pi/2.0, np.pi/2.0]
-  ruv = [[r for i in range(len(u))] for j in range(len(v))]
   for cu in range(len(u)):
     for cv in range(len(v)):
-       ruv[cv][cu] = func(u[cu],v[cv],r[3],r[4])
-
-  for cu in range(len(u)):
-    for cv in range(len(v)):
-
+      r1_tmp, r2_tmp, r3_tmp = _poisson_radii(func(u[cu], v[cv]))
       z = np.cos(u[cu])
       x = np.sin(u[cu]) * np.cos(v[cv])
       y = np.sin(u[cu]) * np.sin(v[cv])
 
-      r = ruv[cv][cu]
-      r1_tmp = r[0]
       dataX1[cu][cv] = r1_tmp * x
       dataY1[cu][cv] = r1_tmp * y
       dataZ1[cu][cv] = r1_tmp * z
       dataR1[cu][cv] = "'"+"\u03BD'"+"+'min'.sub()+"+"' = "+str(float(int(100*r1_tmp))/100.0)+", "+"\u03B8 = "+str(float(int(100*u[cu]*180/np.pi))/100.0)+"\u00B0, "+"\u03c6 = "+str(float(int(100*v[cv]*180/np.pi))/100.0)+"\u00B0'"
 
-      r2_tmp = r[1]
       dataX2[cu][cv] = r2_tmp * x
       dataY2[cu][cv] = r2_tmp * y
       dataZ2[cu][cv] = r2_tmp * z
       dataR2[cu][cv] = "'"+"\u03BD'"+"+'min'.sub()+"+"' = "+str(float(int(100*r2_tmp))/100.0)+", "+"\u03B8 = "+str(float(int(100*u[cu]*180/np.pi))/100.0)+"\u00B0, "+"\u03c6 = "+str(float(int(100*v[cv]*180/np.pi))/100.0)+"\u00B0'"
 
-      r3_tmp = r[2]
       dataX3[cu][cv] = r3_tmp * x
       dataY3[cu][cv] = r3_tmp * y
       dataZ3[cu][cv] = r3_tmp * z
       dataR3[cu][cv] = "'"+"\u03BD'"+"+'max'.sub()+"+"' = "+str(float(int(100*r3_tmp))/100.0)+", "+"\u03B8 = "+str(float(int(100*u[cu]*180/np.pi))/100.0)+"\u00B0, "+"\u03c6 = "+str(float(int(100*v[cv]*180/np.pi))/100.0)+"\u00B0'"
-      count = count+1
 
   i = random.randint(0, 100000)
   print('<div class="plot3D">')
@@ -467,21 +452,15 @@ def makePolarPlot2(func, maxrad, legend='', p='xy', width=300, height=300, npoin
           % (i, maxrad, maxrad, maxrad, maxrad))
 
     u = np.linspace(0, np.pi, npoints)
-    r = list(map(func, u))
+    bounds = [func(angle) for angle in u]
+    rmin = np.array([b.minimum for b in bounds])
+    rmax = np.array([b.maximum for b in bounds])
+    x, y = np.cos(u), np.sin(u)
+    if p != "xy":
+        x, y = y, x
 
-    if (p == "xy"):
-        x1 = np.array([ ir[0] * np.cos(iu) for ir, iu in zip(r,u) ])
-        y1 = np.array([ ir[0] * np.sin(iu) for ir, iu in zip(r,u) ])
-        x2 = np.array([ ir[1] * np.cos(iu) for ir, iu in zip(r,u) ])
-        y2 = np.array([ ir[1] * np.sin(iu) for ir, iu in zip(r,u) ])
-    else:
-        y1 = np.array([ ir[0] * np.cos(iu) for ir, iu in zip(r,u) ])
-        x1 = np.array([ ir[0] * np.sin(iu) for ir, iu in zip(r,u) ])
-        y2 = np.array([ ir[1] * np.cos(iu) for ir, iu in zip(r,u) ])
-        x2 = np.array([ ir[1] * np.sin(iu) for ir, iu in zip(r,u) ])
-
-    writePolarPlotData (x1, y1, "1")
-    writePolarPlotData (x2, y2, "2")
+    writePolarPlotData(rmin * x, rmin * y, "1")
+    writePolarPlotData(rmax * x, rmax * y, "2")
     print("b.create('curve', [dataX1,dataY1], {strokeColor:'green', strokeWidth: %d});" % (linewidth))
     print("b.create('curve', [dataX2,dataY2], {strokeColor:'blue', strokeWidth: %d});" % (linewidth))
     print('</script>')
@@ -496,26 +475,14 @@ def makePolarPlot3(func, maxrad, legend='', p='xy', width=300, height=300, npoin
           % (i, maxrad, maxrad, maxrad, maxrad))
 
     u = np.linspace(0, np.pi, npoints)
-    r = list(map(func, u))
+    neg, pos, maximum = np.array([_poisson_radii(func(angle)) for angle in u]).T
+    x, y = np.cos(u), np.sin(u)
+    if p != "xy":
+        x, y = y, x
 
-    if (p == "xy"):
-        x1 = np.array([ ir[0] * np.cos(iu) for ir, iu in zip(r,u) ])
-        y1 = np.array([ ir[0] * np.sin(iu) for ir, iu in zip(r,u) ])
-        x2 = np.array([ ir[1] * np.cos(iu) for ir, iu in zip(r,u) ])
-        y2 = np.array([ ir[1] * np.sin(iu) for ir, iu in zip(r,u) ])
-        x3 = np.array([ ir[2] * np.cos(iu) for ir, iu in zip(r,u) ])
-        y3 = np.array([ ir[2] * np.sin(iu) for ir, iu in zip(r,u) ])
-    else:
-        y1 = np.array([ ir[0] * np.cos(iu) for ir, iu in zip(r,u) ])
-        x1 = np.array([ ir[0] * np.sin(iu) for ir, iu in zip(r,u) ])
-        y2 = np.array([ ir[1] * np.cos(iu) for ir, iu in zip(r,u) ])
-        x2 = np.array([ ir[1] * np.sin(iu) for ir, iu in zip(r,u) ])
-        y3 = np.array([ ir[2] * np.cos(iu) for ir, iu in zip(r,u) ])
-        x3 = np.array([ ir[2] * np.sin(iu) for ir, iu in zip(r,u) ])
-
-    writePolarPlotData (x1, y1, "1")
-    writePolarPlotData (x2, y2, "2")
-    writePolarPlotData (x3, y3, "3")
+    writePolarPlotData(neg * x, neg * y, "1")
+    writePolarPlotData(pos * x, pos * y, "2")
+    writePolarPlotData(maximum * x, maximum * y, "3")
     print("b.create('curve', [dataX1,dataY1], {strokeColor:'red', strokeWidth: %d});" % (linewidth))
     print("b.create('curve', [dataX2,dataY2], {strokeColor:'green', strokeWidth: %d});" % (linewidth))
     print("b.create('curve', [dataX3,dataY3], {strokeColor:'blue', strokeWidth: %d});" % (linewidth))
@@ -883,9 +850,9 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "shear"))
     m = 1.2 * maxG[1]
-    makePolarPlot2(lambda x: elas.shear2D([np.pi / 2, x]), m, "Shear modulus in (xy) plane", "xy")
-    makePolarPlot2(lambda x: elas.shear2D([x, 0]), m, "Shear modulus in (xz) plane", "xz")
-    makePolarPlot2(lambda x: elas.shear2D([x, np.pi / 2]), m, "Shear modulus in (yz) plane", "yz")
+    makePolarPlot2(lambda x: elas.shear_bounds(np.pi / 2, x), m, "Shear modulus in (xy) plane", "xy")
+    makePolarPlot2(lambda x: elas.shear_bounds(x, 0), m, "Shear modulus in (xz) plane", "xz")
+    makePolarPlot2(lambda x: elas.shear_bounds(x, np.pi / 2), m, "Shear modulus in (yz) plane", "yz")
 
     print("<h2>Spatial dependence of Poisson's ratio</h2>")
     print("""<form id="elastic" action="/wait3D" method="post" target="_blank">
@@ -895,9 +862,9 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "poisson"))
     m = 1.2 * max(abs(maxNu[1]), abs(minNu[1]))
-    makePolarPlot3(lambda x: elas.Poisson2D([np.pi / 2, x]), m, "Poisson's ratio in (xy) plane", "xy")
-    makePolarPlot3(lambda x: elas.Poisson2D([x, 0]), m, "Poisson's ratio in (xz) plane", "xz")
-    makePolarPlot3(lambda x: elas.Poisson2D([x, np.pi / 2]), m, "Poisson's ratio in (yz) plane", "yz")
+    makePolarPlot3(lambda x: elas.poisson_bounds(np.pi / 2, x), m, "Poisson's ratio in (xy) plane", "xy")
+    makePolarPlot3(lambda x: elas.poisson_bounds(x, 0), m, "Poisson's ratio in (xz) plane", "xz")
+    makePolarPlot3(lambda x: elas.poisson_bounds(x, np.pi / 2), m, "Poisson's ratio in (yz) plane", "yz")
 
     print("</div>")
     return finishWebPage(outbuffer)
@@ -1018,7 +985,7 @@ def SHEAR3D(matrix, sysname):
         elas = elastic.ElasticOrtho(elas)
         print('<script type="text/javascript">var isOrtho = 1;</script>')
 
-    make3DPlot2(lambda x, y, g1, g2: elas.shear3D(x, y, g1, g2), "Shear modulus")
+    make3DPlot2(elas.shear_bounds, "Shear modulus")
 
     print('<h3>Input: stiffness matrix (coefficients in GPa) of %s</h3>' % (sysname))
     print('<pre>')
@@ -1043,7 +1010,7 @@ def POISSON3D(matrix, sysname):
         elas = elastic.ElasticOrtho(elas)
         print('<script type="text/javascript">var isOrtho = 1;</script>')
 
-    make3DPlot3(lambda x, y, g1, g2: elas.Poisson3D(x, y, g1, g2), "Poisson's ratio")
+    make3DPlot3(elas.poisson_bounds, "Poisson's ratio")
 
     print('<h3>Input: stiffness matrix (coefficients in GPa) of %s</h3>' % (sysname))
     print('<pre>')
