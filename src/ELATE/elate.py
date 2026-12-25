@@ -681,12 +681,12 @@ def ELATE_main_2D(elas, matrix, sysname, outbuffer):
         res = optimize.brute(lambda x: -func(x[0]), ((0, np.pi),), Ns=100, full_output=True, finish=optimize.fmin)
         return (res[0][0], -res[1])
 
-    minE = findMin(elas.Young)
-    maxE = findMax(elas.Young)
+    minE = findMin(elas.young)
+    maxE = findMax(elas.young)
     minG = findMin(elas.shear)
     maxG = findMax(elas.shear)
-    minNu = findMin(elas.Poisson)
-    maxNu = findMax(elas.Poisson)
+    minNu = findMin(elas.poisson)
+    maxNu = findMax(elas.poisson)
 
     print("""<h3>Variations of the elastic moduli</h3>
                 <table>
@@ -718,7 +718,7 @@ def ELATE_main_2D(elas, matrix, sysname, outbuffer):
 
     print("<h2>Spatial dependence of Young's modulus</h2>")
     m = 1.2 * maxE[1]
-    makePolarPlot(elas.Young, m, "Young's modulus", width=500, height=500, npoints=180)
+    makePolarPlot(elas.young, m, "Young's modulus", width=500, height=500, npoints=180)
 
     print("<h2>Spatial dependence of shear modulus</h2>")
     m = 1.2 * maxG[1]
@@ -726,7 +726,7 @@ def ELATE_main_2D(elas, matrix, sysname, outbuffer):
 
     print("<h2>Spatial dependence of Poisson's ratio</h2>")
     m = 1.2 * max(abs(maxNu[1]), abs(minNu[1]))
-    makePolarPlotPosNeg(elas.Poisson, m, "Poisson's ratio", width=500, height=500, npoints=180)
+    makePolarPlotPosNeg(elas.poisson, m, "Poisson's ratio", width=500, height=500, npoints=180)
 
     return finishWebPage(outbuffer)
 
@@ -776,10 +776,10 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
         print('No further analysis will be performed.</div>')
         return finishWebPage(outbuffer)
 
-    minE, maxE = elastic.minmax(elas.Young, 2)
-    minLC, maxLC = elastic.minmax(elas.LC, 2)
+    minE, maxE = elastic.minmax(elas.young, 2)
+    minLC, maxLC = elastic.minmax(elas.linear_compressibility, 2)
     minG, maxG = elastic.minmax(elas.shear, 3)
-    minNu, maxNu = elastic.minmax(elas.Poisson, 3)
+    minNu, maxNu = elastic.minmax(elas.poisson, 3)
 
     print("""<h3>Variations of the elastic moduli</h3>
                 <table>
@@ -801,21 +801,15 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
     print(('<tr><td>Anisotropy</td>' + 4 * '<td colspan="2">%s</td>' + '<td>Anisotropy</td></tr>') % (anisE, anisLC, anisG, anisNu))
 
     print('<tr><td>Axis</td>')
-    print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(elastic.dirVec(*minE[0])))
-    print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(elastic.dirVec(*maxE[0])))
-    print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(elastic.dirVec(*minLC[0])))
-    print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(elastic.dirVec(*maxLC[0])))
-    print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(elastic.dirVec1(*minG[0])))
-    print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(elastic.dirVec1(*maxG[0])))
-    print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(elastic.dirVec1(*minNu[0])))
-    print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(elastic.dirVec1(*maxNu[0])))
+    for angles, _ in (minE, maxE, minLC, maxLC, minG, maxG, minNu, maxNu):
+        axis = elastic.loading_direction(*angles[:2])
+        print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(axis))
     print('<td>Axis</td></tr>')
 
     print('<tr><td></td><td></td><td></td><td></td><td></td>')
-    print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(elastic.dirVec2(*minG[0])))
-    print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(elastic.dirVec2(*maxG[0])))
-    print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(elastic.dirVec2(*minNu[0])))
-    print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(elastic.dirVec2(*maxNu[0])))
+    for angles, _ in (minG, maxG, minNu, maxNu):
+        axis = elastic.transverse_direction(*angles)
+        print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(axis))
     print('<td>Second axis</td></tr></table>')
 
     print("<h2>Spatial dependence of Young's modulus</h2>")
@@ -826,9 +820,9 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "young"))
     m = 1.2 * maxE[1]
-    makePolarPlot(lambda x: elas.Young([np.pi / 2, x]), m, "Young's modulus in (xy) plane", "xy")
-    makePolarPlot(lambda x: elas.Young([x, 0]), m, "Young's modulus in (xz) plane", "xz")
-    makePolarPlot(lambda x: elas.Young([x, np.pi / 2]), m, "Young's modulus in (yz) plane", "yz")
+    makePolarPlot(lambda phi: elas.young(np.pi / 2, phi), m, "Young's modulus in (xy) plane", "xy")
+    makePolarPlot(lambda theta: elas.young(theta, 0), m, "Young's modulus in (xz) plane", "xz")
+    makePolarPlot(lambda theta: elas.young(theta, np.pi / 2), m, "Young's modulus in (yz) plane", "yz")
 
     print("<h2>Spatial dependence of linear compressibility</h2>")
     print("""<form id="elastic" action="/wait3D" method="post" target="_blank">
@@ -838,9 +832,12 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "lc"))
     m = 1.2 * max(maxLC[1], abs(minLC[1]))
-    makePolarPlotPosNeg(lambda x: elas.LC([np.pi / 2, x]), m, "linear compressibility in (xy) plane", "xy")
-    makePolarPlotPosNeg(lambda x: elas.LC([x, 0]), m, "linear compressibility in (xz) plane", "xz")
-    makePolarPlotPosNeg(lambda x: elas.LC([x, np.pi / 2]), m, "linear compressibility in (yz) plane", "yz")
+    makePolarPlotPosNeg(lambda phi: elas.linear_compressibility(np.pi / 2, phi), m,
+                        "linear compressibility in (xy) plane", "xy")
+    makePolarPlotPosNeg(lambda theta: elas.linear_compressibility(theta, 0), m,
+                        "linear compressibility in (xz) plane", "xz")
+    makePolarPlotPosNeg(lambda theta: elas.linear_compressibility(theta, np.pi / 2), m,
+                        "linear compressibility in (yz) plane", "yz")
 
     print("<h2>Spatial dependence of shear modulus</h2>")
     print("""<form id="elastic" action="/wait3D" method="post" target="_blank">
@@ -935,7 +932,7 @@ def YOUNG3D(matrix, sysname):
         elas = elastic.ElasticOrtho(elas)
         print('<script type="text/javascript">var isOrtho = 1;</script>')
 
-    make3DPlot(lambda x, y: elas.Young_2(x, y), "Young's modulus")
+    make3DPlot(elas.young, "Young's modulus")
 
     print('<h3>Input: stiffness matrix (coefficients in GPa) of %s</h3>' % (sysname))
     print('<pre>')
@@ -960,7 +957,7 @@ def LC3D(matrix, sysname):
         elas = elastic.ElasticOrtho(elas)
         print('<script type="text/javascript">var isOrtho = 1;</script>')
 
-    make3DPlotPosNeg(lambda x, y: elas.LC_2(x, y), "Linear compressiblity")
+    make3DPlotPosNeg(elas.linear_compressibility, "Linear compressiblity")
 
     print('<h3>Input: stiffness matrix (coefficients in GPa) of %s</h3>' % (sysname))
     print('<pre>')

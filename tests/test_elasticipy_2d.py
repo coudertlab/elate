@@ -26,6 +26,6 @@ def test_in_plane_properties_against_elasticipy(name, degrees):
     u = [cos(theta), sin(theta), 0]
     v = [-sin(theta), cos(theta), 0]
 
-    assert_allclose(tensor.Young(theta), reference.Young_modulus.eval(u), rtol=1e-10)
+    assert_allclose(tensor.young(theta), reference.Young_modulus.eval(u), rtol=1e-10)
     assert_allclose(tensor.shear(theta), reference.shear_modulus.eval(u, v), rtol=1e-10)
-    assert_allclose(tensor.Poisson(theta), reference.Poisson_ratio.eval(u, v), rtol=1e-10)
+    assert_allclose(tensor.poisson(theta), reference.Poisson_ratio.eval(u, v), rtol=1e-10)

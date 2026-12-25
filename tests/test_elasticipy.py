@@ -8,7 +8,7 @@ from numpy.testing import assert_allclose
 from scipy.optimize import minimize_scalar
 
 from ELATE import Bounds, Elastic, ElasticOrtho
-from ELATE.elastic import dirVec, dirVec1, dirVec2
+from ELATE.elastic import loading_direction, transverse_direction
 from ELATE.refdata import examples_3D
 
 
@@ -35,9 +35,8 @@ DIRECTIONS = [
 @pytest.mark.parametrize("theta, phi, chi", DIRECTIONS)
 def test_direction_vectors_against_elasticipy(theta, phi, chi):
     u, v = sph2cart(phi, theta, pi / 2 - chi)
-    assert_allclose(dirVec(theta, phi), u[0], atol=1e-14, rtol=0)
-    assert_allclose(dirVec1(theta, phi, chi), u[0], atol=1e-14, rtol=0)
-    assert_allclose(dirVec2(theta, phi, chi), v[0], atol=1e-14, rtol=0)
+    assert_allclose(loading_direction(theta, phi), u[0], atol=1e-14, rtol=0)
+    assert_allclose(transverse_direction(theta, phi, chi), v[0], atol=1e-14, rtol=0)
 
 
 @pytest.mark.parametrize("name, implementation", TENSORS)
@@ -48,20 +47,26 @@ def test_directional_properties_against_elasticipy(name, implementation, theta, 
 
     # Elasticipy takes the azimuth first. Its transverse angle runs from
     # e_phi towards e_theta, whereas ELATE measures chi from e_theta towards e_phi.
-    direction = (theta, phi)
-    angles = (theta, phi, chi)
     psi = pi / 2 - chi
 
     young = reference.Young_modulus.eval_spherical(phi, theta)
-    assert_allclose(tensor.Young(direction), young, rtol=1e-10)
-    assert_allclose(tensor.Young_2(theta, phi), young, rtol=1e-10)
-    assert_allclose(tensor.shear(angles), reference.shear_modulus.eval_spherical(phi, theta, psi), rtol=1e-10)
-    assert_allclose(tensor.Poisson(angles), reference.Poisson_ratio.eval_spherical(phi, theta, psi), rtol=1e-10)
+    assert_allclose(tensor.young(theta, phi), young, rtol=1e-10)
+    assert_allclose(tensor.shear(theta, phi, chi), reference.shear_modulus.eval_spherical(phi, theta, psi), rtol=1e-10)
+    assert_allclose(tensor.poisson(theta, phi, chi), reference.Poisson_ratio.eval_spherical(phi, theta, psi), rtol=1e-10)
 
     # ELATE reports linear compressibility in TPa^-1 for stiffnesses in GPa.
     lc = 1000 * reference.linear_compressibility.eval_spherical(phi, theta)
-    assert_allclose(tensor.LC(direction), lc, rtol=1e-10)
-    assert_allclose(tensor.LC_2(theta, phi), lc, rtol=1e-10)
+    assert_allclose(tensor.linear_compressibility(theta, phi), lc, rtol=1e-10)
+
+
+@pytest.mark.parametrize("implementation", [Elastic, ElasticOrtho])
+def test_directional_keyword_arguments(implementation):
+    tensor = implementation(examples_3D["MIL-53"])
+    theta, phi, chi = 0.37, 1.24, 0.63
+    for prop in (tensor.young, tensor.linear_compressibility):
+        assert prop(phi=phi, theta=theta) == prop(theta, phi)
+    for prop in (tensor.shear, tensor.poisson):
+        assert prop(chi=chi, phi=phi, theta=theta) == prop(theta, phi, chi)
 
 
 @pytest.mark.parametrize("name", examples_3D)

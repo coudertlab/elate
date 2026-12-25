@@ -12,18 +12,13 @@ __version__ = "2026.12.25"
 __license__ = "MIT"
 
 
-def dirVec(theta, phi):
-    """Return a unit vector associated with angles theta and phi"""
+def loading_direction(theta, phi):
+    """Return the unit vector at polar angle theta and azimuth phi, in radians."""
     return [math.sin(theta)*math.cos(phi), math.sin(theta)*math.sin(phi), math.cos(theta)]
 
 
-def dirVec1(theta, phi, chi):
-    """Return the first unit vector associated with angles (theta, phi, chi)"""
-    return [math.sin(theta)*math.cos(phi), math.sin(theta)*math.sin(phi), math.cos(theta)]
-
-
-def dirVec2(theta, phi, chi):
-    """Return the second unit vector associated with angles (theta, phi, chi)"""
+def transverse_direction(theta, phi, chi):
+    """Return the transverse unit vector at angle chi from e_theta towards e_phi (radians)."""
     return [math.cos(theta)*math.cos(phi)*math.cos(chi) - math.sin(phi)*math.sin(chi),
             math.cos(theta)*math.sin(phi)*math.cos(chi) + math.cos(phi)*math.sin(chi),
             - math.sin(theta)*math.cos(chi)]
@@ -31,19 +26,20 @@ def dirVec2(theta, phi, chi):
 
 # Functions to minimize/maximize
 def minimize(func, dim):
-    """Return (angles, value) for the minimum of a directional property."""
+    """Minimize func(*angles) over two or three angles and return (angles, value)."""
     return _extrema(func, dim, (1,))[0]
 
 
 def maximize(func, dim):
-    """Return (angles, value) for the maximum of a directional property."""
+    """Maximize func(*angles) over two or three angles and return (angles, value)."""
     return _extrema(func, dim, (-1,))[0]
 
 
 def minmax(func, dim):
     """Return the (angles, value) pairs for the minimum and maximum.
 
-    For tensor.shear and tensor.Poisson the two searches share one grid of
+    Pass a function of (theta, phi) or (theta, phi, chi) and set dim to 2 or 3.
+    For tensor.shear and tensor.poisson the two searches share one grid of
     loading directions. Both return all three angles, including chi.
     """
     return _extrema(func, dim, (1, -1))
@@ -59,13 +55,13 @@ def _extrema(func, dim, signs):
     if dim == 3 and isinstance(tensor, Elastic):
         if func == tensor.shear:
             return _transverse_search(tensor.shear_bounds, signs)
-        if func == tensor.Poisson:
+        if func == tensor.poisson:
             return _transverse_search(tensor.poisson_bounds, signs)
 
     # Retain the full grid search for other functions of two or three angles.
     def search(sign):
         def objective(x):
-            return sign * func(x)
+            return sign * func(*x)
 
         x0 = optimize.brute(objective, ((0, np.pi),) * dim, Ns=25 if dim == 2 else 20, finish=None)
         x, value = _refine(objective, x0)
@@ -86,7 +82,7 @@ def _transverse_search(bounds, signs):
     angles, step = np.linspace(0, np.pi, 25, retstep=True)
     grid = [(theta, phi) for theta in angles for phi in angles]
     samples = [bounds(*x) for x in grid]
-    axes = np.array([dirVec(*x) for x in grid])
+    axes = np.array([loading_direction(*x) for x in grid])
     cutoff = math.cos(2 * step)
 
     def search(sign):
@@ -275,40 +271,32 @@ class Elastic:
                 and iszero(self.CVoigt[3][3] - self.CVoigt[4][4]) and iszero(self.CVoigt[3][3] - self.CVoigt[5][5])
                 and iszero(self.CVoigt[0][1] - self.CVoigt[0][2]) and iszero(self.CVoigt[0][1] - self.CVoigt[1][2]))
 
-    def Young(self, x):
-        a = dirVec(x[0], x[1])
+    def young(self, theta, phi):
+        """Young's modulus along the loading direction (angles in radians)."""
+        a = loading_direction(theta, phi)
         r = sum([ a[i]*a[j]*a[k]*a[l] * self.Smat[i][j][k][l]
                   for i in range(3) for j in range(3) for k in range(3) for l in range(3) ])
         return 1/r
 
-    def Young_2(self, x, y):
-        a = dirVec(x, y)
-        r = sum([ a[i]*a[j]*a[k]*a[l] * self.Smat[i][j][k][l]
-                  for i in range(3) for j in range(3) for k in range(3) for l in range(3) ])
-        return 1/r
-
-    def LC(self, x):
-        a = dirVec(x[0], x[1])
+    def linear_compressibility(self, theta, phi):
+        """Linear compressibility in TPa^-1 for stiffnesses in GPa (angles in radians)."""
+        a = loading_direction(theta, phi)
         r = sum([ a[i]*a[j] * self.Smat[i][j][k][k]
                   for i in range(3) for j in range(3) for k in range(3) ])
         return 1000 * r
 
-    def LC_2(self, x, y):
-        a = dirVec(x, y)
-        r = sum([ a[i]*a[j] * self.Smat[i][j][k][k]
-                  for i in range(3) for j in range(3) for k in range(3) ])
-        return 1000 * r
-
-    def shear(self, x):
-        a = dirVec(x[0], x[1])
-        b = dirVec2(x[0], x[1], x[2])
+    def shear(self, theta, phi, chi):
+        """Shear modulus for the loading and transverse directions (angles in radians)."""
+        a = loading_direction(theta, phi)
+        b = transverse_direction(theta, phi, chi)
         r = sum([ a[i]*b[j]*a[k]*b[l] * self.Smat[i][j][k][l]
                   for i in range(3) for j in range(3) for k in range(3) for l in range(3) ])
         return 1/(4*r)
 
-    def Poisson(self, x):
-        a = dirVec(x[0], x[1])
-        b = dirVec2(x[0], x[1], x[2])
+    def poisson(self, theta, phi, chi):
+        """Poisson's ratio for the loading and transverse directions (angles in radians)."""
+        a = loading_direction(theta, phi)
+        b = transverse_direction(theta, phi, chi)
         r1 = sum([ a[i]*a[j]*b[k]*b[l] * self.Smat[i][j][k][l]
                    for i in range(3) for j in range(3) for k in range(3) for l in range(3) ])
         r2 = sum([ a[i]*a[j]*a[k]*a[l] * self.Smat[i][j][k][l]
@@ -341,13 +329,13 @@ class Elastic:
 
     def shear_bounds(self, theta, phi) -> Bounds:
         """Extrema of the shear modulus over chi for fixed theta and phi (radians)."""
-        s = transverse_extrema(lambda chi: 1 / self.shear([theta, phi, chi]))
+        s = transverse_extrema(lambda chi: 1 / self.shear(theta, phi, chi))
         # Inverting the positive shear compliance exchanges the extrema.
         return Bounds(1 / s.maximum, 1 / s.minimum, s.chi_max, s.chi_min)
 
     def poisson_bounds(self, theta, phi) -> Bounds:
         """Extrema of Poisson's ratio over chi for fixed theta and phi (radians)."""
-        return transverse_extrema(lambda chi: self.Poisson([theta, phi, chi]))
+        return transverse_extrema(lambda chi: self.poisson(theta, phi, chi))
 
 
 class ElasticOrtho(Elastic):
@@ -364,10 +352,10 @@ class ElasticOrtho(Elastic):
         else:
             raise TypeError("ElasticOrtho constructor argument should be string or Elastic object")
 
-    def Young(self, x):
-        ct2 = math.cos(x[0])**2
+    def young(self, theta, phi):
+        ct2 = math.cos(theta)**2
         st2 = 1 - ct2
-        cf2 = math.cos(x[1])**2
+        cf2 = math.cos(phi)**2
         sf2 = 1 - cf2
         s11 = self.Smat[0][0][0][0]
         s22 = self.Smat[1][1][1][1]
@@ -380,9 +368,9 @@ class ElasticOrtho(Elastic):
         s23 = self.Smat[1][1][2][2]
         return 1/(ct2**2*s33 + 2*cf2*ct2*s13*st2 + cf2*ct2*s55*st2 + 2*ct2*s23*sf2*st2 + ct2*s44*sf2*st2 + cf2**2*s11*st2**2 + 2*cf2*s12*sf2*st2**2 + cf2*s66*sf2*st2**2 + s22*sf2**2*st2**2)
 
-    def LC(self, x):
-        ct2 = math.cos(x[0])**2
-        cf2 = math.cos(x[1])**2
+    def linear_compressibility(self, theta, phi):
+        ct2 = math.cos(theta)**2
+        cf2 = math.cos(phi)**2
         s11 = self.Smat[0][0][0][0]
         s22 = self.Smat[1][1][1][1]
         s33 = self.Smat[2][2][2][2]
@@ -391,16 +379,16 @@ class ElasticOrtho(Elastic):
         s23 = self.Smat[1][1][2][2]
         return 1000 * (ct2 * (s13 + s23 + s33) + (cf2 * (s11 + s12 + s13) + (s12 + s22 + s23) * (1 - cf2)) * (1 - ct2))
 
-    def shear(self, x):
-        ct = math.cos(x[0])
+    def shear(self, theta, phi, chi):
+        ct = math.cos(theta)
         ct2 = ct*ct
         st2 = 1 - ct2
-        cf = math.cos(x[1])
-        sf = math.sin(x[1])
+        cf = math.cos(phi)
+        sf = math.sin(phi)
         sf2 = sf*sf
-        cx = math.cos(x[2])
+        cx = math.cos(chi)
         cx2 = cx*cx
-        sx = math.sin(x[2])
+        sx = math.sin(chi)
         sx2 = 1 - cx2
         s11 = self.Smat[0][0][0][0]
         s22 = self.Smat[1][1][1][1]
@@ -421,14 +409,14 @@ class ElasticOrtho(Elastic):
             )
         return 1/r
 
-    def Poisson(self, x):
-        ct = math.cos(x[0])
+    def poisson(self, theta, phi, chi):
+        ct = math.cos(theta)
         ct2 = ct*ct
         st2 = 1 - ct2
-        cf = math.cos(x[1])
-        sf = math.sin(x[1])
-        cx = math.cos(x[2])
-        sx = math.sin(x[2])
+        cf = math.cos(phi)
+        sf = math.sin(phi)
+        cx = math.cos(chi)
+        sx = math.sin(chi)
         s11 = self.Smat[0][0][0][0]
         s22 = self.Smat[1][1][1][1]
         s33 = self.Smat[2][2][2][2]
@@ -532,13 +520,15 @@ class Elastic2D:
     def is2D(self):
         return True
 
-    def Young(self, theta):
+    def young(self, theta):
+        """In-plane Young's modulus at angle theta from the x axis, in radians."""
         ct = math.cos(theta)
         st = math.sin(theta)
 
         return 1/(self.s11*ct**4 + self.s22*st**4 + 2*self.s16*ct**3*st + 2*self.s26*ct*st**3 + (2*self.s12+self.s66)*ct**2*st**2)
 
     def shear(self, theta):
+        """In-plane shear modulus at angle theta from the x axis, in radians."""
         ct = math.cos(theta)
         st = math.sin(theta)
 
@@ -548,7 +538,8 @@ class Elastic2D:
                 + self.s26*(ct**3*st - st**3*ct))
         return 1 / (4 * calc)
 
-    def Poisson(self, theta):
+    def poisson(self, theta):
+        """In-plane Poisson's ratio at angle theta from the x axis, in radians."""
         ct = math.cos(theta)
         st = math.sin(theta)
 
