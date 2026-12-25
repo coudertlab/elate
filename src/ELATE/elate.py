@@ -19,7 +19,7 @@ from scipy import optimize
 from ELATE import elastic
 
 __author__ = "Romain Gaillac and François-Xavier Coudert"
-__version__ = "2026.12.24"
+__version__ = "2026.12.25"
 __license__ = "MIT"
 
 
