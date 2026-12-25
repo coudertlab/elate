@@ -22,6 +22,11 @@ dependencies = [
   "scipy",
 ]
 
+[dependency-groups]
+test = ["pytest", "elasticipy>=6"]
+ci = [{ include-group = "test" }, "build", "flake8"]
+notebook = ["matplotlib", "pandas", "ipympl", "openpyxl"]
+
 [project.urls]
 Homepage = "https://github.com/coudertlab/elate"
 Issues = "https://github.com/coudertlab/elate/issues"
