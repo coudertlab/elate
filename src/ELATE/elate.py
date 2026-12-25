@@ -10,6 +10,7 @@ import sys
 import time
 
 from collections import OrderedDict
+from html import escape
 from io import StringIO
 import requests
 
@@ -599,6 +600,26 @@ def ELATE_MaterialsProject(query, mapiKey):
   return finishWebPage(outbuffer)
 
 
+def _read_tensor(matrix, *, require_3d=False):
+    """Report input errors and flag the optimized implementation in the page footer."""
+    try:
+        tensor = elastic.from_matrix(matrix)
+        if require_3d and tensor.is2D():
+            raise ValueError("3D plots require a 6 by 6 stiffness matrix")
+    except ValueError as exc:
+        print('<div class="error">Invalid stiffness matrix: ')
+        print(escape(str(exc)))
+        if matrix is not None:
+            print('<pre>' + escape(str(matrix)) + '</pre>')
+        print('</div>')
+        print('<input action="action" type="button" value="Go back" onclick="window.history.go(-1); return false;" />')
+        return None
+
+    if isinstance(tensor, elastic.ElasticOrtho):
+        print('<script type="text/javascript">var isOrtho = 1;</script>')
+    return tensor
+
+
 def ELATE(matrix, sysname):
     """
     ELATE is the main function, interprets the matrix for 2D or 3D material,
@@ -613,27 +634,8 @@ def ELATE(matrix, sysname):
     sysname_sanitized = removeHTMLTags(sysname).strip()
     printTitle(outbuffer, "Elastic analysis of " + sysname_sanitized)
 
-    try:
-        # First try to interpret as a 3D matrix
-        elas = elastic.Elastic(matrix)
-    except TypeError as e:
-        try:
-            elas = elastic.Elastic2D(matrix)
-        except ValueError as e:
-            print('<div class="error">Invalid stiffness matrix: ')
-            print(e.args[0])
-            if matrix:
-                print('<pre>' + str(matrix) + '</pre>')
-            print('</div>')
-            print('<input action="action" type="button" value="Go back" onclick="window.history.go(-1); return false;" />')
-            return finishWebPage(outbuffer)
-    except ValueError as e:
-        print('<div class="error">Invalid stiffness matrix: ')
-        print(e.args[0])
-        if matrix:
-            print('<pre>' + str(matrix) + '</pre>')
-        print('</div>')
-        print('<input action="action" type="button" value="Go back" onclick="window.history.go(-1); return false;" />')
+    elas = _read_tensor(matrix)
+    if elas is None:
         return finishWebPage(outbuffer)
 
     if elas.is2D():
@@ -734,9 +736,9 @@ def ELATE_main_2D(elas, matrix, sysname, outbuffer):
 def ELATE_main_3D(elas, matrix, sysname, outbuffer):
     """Performs the calculations and plots properties for 3D materials"""
 
-    if elas.isOrthorhombic():
-        elas = elastic.ElasticOrtho(elas)
-        print('<script type="text/javascript">var isOrtho = 1;</script>')
+    # NumPy's display format cannot be parsed back by the 3D plot forms.
+    if not isinstance(matrix, str):
+        matrix = json.dumps(elas.CVoigt.tolist())
 
     print('<h2>Summary of the properties (3D material)</h2>')
 
@@ -927,10 +929,9 @@ def YOUNG3D(matrix, sysname):
     print('<div class="content">')
 
     print("<h1> 3D Visualization of Young's modulus </h1>")
-    elas = elastic.Elastic(matrix)
-    if elas.isOrthorhombic():
-        elas = elastic.ElasticOrtho(elas)
-        print('<script type="text/javascript">var isOrtho = 1;</script>')
+    elas = _read_tensor(matrix, require_3d=True)
+    if elas is None:
+        return finishWebPage(outbuffer)
 
     make3DPlot(elas.young, "Young's modulus")
 
@@ -952,10 +953,9 @@ def LC3D(matrix, sysname):
     print('<div class="content">')
 
     print("<h1> 3D Visualization of Linear compressiblity </h1>")
-    elas = elastic.Elastic(matrix)
-    if elas.isOrthorhombic():
-        elas = elastic.ElasticOrtho(elas)
-        print('<script type="text/javascript">var isOrtho = 1;</script>')
+    elas = _read_tensor(matrix, require_3d=True)
+    if elas is None:
+        return finishWebPage(outbuffer)
 
     make3DPlotPosNeg(elas.linear_compressibility, "Linear compressiblity")
 
@@ -977,10 +977,9 @@ def SHEAR3D(matrix, sysname):
     print('<div class="content">')
 
     print("<h1> 3D Visualization of Shear modulus </h1>")
-    elas = elastic.Elastic(matrix)
-    if elas.isOrthorhombic():
-        elas = elastic.ElasticOrtho(elas)
-        print('<script type="text/javascript">var isOrtho = 1;</script>')
+    elas = _read_tensor(matrix, require_3d=True)
+    if elas is None:
+        return finishWebPage(outbuffer)
 
     make3DPlot2(elas.shear_bounds, "Shear modulus")
 
@@ -1002,10 +1001,9 @@ def POISSON3D(matrix, sysname):
     print('<div class="content">')
 
     print("<h1> 3D Visualization of Poisson's ratio </h1>")
-    elas = elastic.Elastic(matrix)
-    if elas.isOrthorhombic():
-        elas = elastic.ElasticOrtho(elas)
-        print('<script type="text/javascript">var isOrtho = 1;</script>')
+    elas = _read_tensor(matrix, require_3d=True)
+    if elas is None:
+        return finishWebPage(outbuffer)
 
     make3DPlot3(elas.poisson_bounds, "Poisson's ratio")
 

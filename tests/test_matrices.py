@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose, assert_array_equal
 
-from ELATE import Elastic, Elastic2D, ElasticOrtho
-from ELATE.refdata import examples_3D
+from ELATE import Elastic, Elastic2D, ElasticOrtho, from_matrix
+from ELATE.refdata import examples_2D, examples_3D
 
 
 # Distinct, signed off-diagonal entries make misplaced coefficients visible.
@@ -39,14 +39,52 @@ def test_matrix_formats(constructor, matrix, encode, shape):
         "padded-upper": np.triu(matrix).tolist(),
         "padded-lower": np.tril(matrix).tolist(),
     }[shape]
-    tensor = constructor(encode(rows))
-    assert_array_equal(tensor.CVoigt, matrix)
-    assert_allclose(tensor.SVoigt @ matrix, np.eye(len(matrix)), atol=1e-14)
-    assert tensor.is2D() == (constructor is Elastic2D)
+    for build in (constructor, from_matrix):
+        tensor = build(encode(rows))
+        assert type(tensor) is constructor
+        assert_array_equal(tensor.CVoigt, matrix)
+        assert_allclose(tensor.SVoigt @ matrix, np.eye(len(matrix)), atol=1e-14)
+        assert tensor.is2D() == (constructor is Elastic2D)
 
 
-def test_numpy_matrix():
-    assert_array_equal(Elastic(np.array(C3D)).CVoigt, C3D)
+@pytest.mark.parametrize("constructor, matrix", [(Elastic2D, C2D), (Elastic, C3D)])
+@pytest.mark.parametrize("triangle", [np.asarray, np.triu, np.tril])
+def test_numpy_matrix(constructor, matrix, triangle):
+    data = triangle(matrix)
+    data.flags.writeable = False
+    for build in (constructor, from_matrix):
+        tensor = build(data)
+        assert type(tensor) is constructor
+        assert_array_equal(tensor.CVoigt, matrix)
+        assert not np.shares_memory(tensor.CVoigt, data)
+
+
+@pytest.mark.parametrize("name", examples_2D)
+def test_automatic_2d_tensor(name):
+    assert type(from_matrix(examples_2D[name])) is Elastic2D
+
+
+@pytest.mark.parametrize("name", examples_3D)
+def test_automatic_3d_tensor(name):
+    expected = ElasticOrtho if name in ("FAU", "MIL-53", "ZnO", "TiO2") else Elastic
+    tensor = from_matrix(examples_3D[name])
+    assert type(tensor) is expected
+    assert_array_equal(tensor.SVoigt, Elastic(examples_3D[name]).SVoigt)
+
+
+@pytest.mark.parametrize("coupling, expected", [(0.0009, ElasticOrtho), (0.001, Elastic)])
+def test_automatic_symmetry_tolerance(coupling, expected):
+    matrix = np.eye(6)
+    matrix[0, 3] = matrix[3, 0] = coupling
+    assert type(from_matrix(matrix)) is expected
+
+
+def test_automatic_selection_after_symmetrizing():
+    matrix = np.eye(6)
+    matrix[0, 3], matrix[3, 0] = 0.0011, 0.0007
+    tensor = from_matrix(matrix)
+    assert type(tensor) is ElasticOrtho
+    assert_allclose(tensor.CVoigt[0, 3], 0.0009)
 
 
 @pytest.mark.parametrize("data", [
@@ -92,6 +130,13 @@ def test_orthorhombic_from_elastic():
     assert_array_equal(ortho.CVoigt, tensor.CVoigt)
     assert_array_equal(ortho.SVoigt, tensor.SVoigt)
     assert_array_equal(ortho.Smat, tensor.Smat)
+
+
+def test_orthorhombic_matrix_input():
+    matrix = Elastic(examples_3D["MIL-53"]).CVoigt
+    for data in (matrix, matrix.tolist(), json.dumps(matrix.tolist())):
+        assert_array_equal(ElasticOrtho(data).CVoigt, matrix)
+        assert type(from_matrix(data)) is ElasticOrtho
 
 
 @pytest.mark.parametrize("constructor, size", [(Elastic2D, 3), (Elastic, 6)])

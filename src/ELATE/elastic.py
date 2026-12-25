@@ -153,94 +153,101 @@ def transverse_extrema(func) -> Bounds:
     return Bounds(A - radius, A + radius, chi_min, chi_max)
 
 
-class Elastic:
-    """
-    An elastic tensor, along with methods to access it.
+def _matrix_rows(data):
+    """Decode text, JSON or NumPy input into rows, keeping compact triangles intact."""
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except json.JSONDecodeError:
+            text = data.replace("|", " ").replace("(", " ").replace(")", " ")
+            data = [line.split() for line in text.splitlines() if line.strip()]
 
-    It will raise a ValueError when the input is invalid, and a TypeError
-    if the input is valid but corresponds to a 2D material.
+    if isinstance(data, np.ndarray):
+        if data.shape not in ((3, 3), (6, 6)):
+            raise ValueError("expected a 3 by 3 or 6 by 6 matrix")
+        data = data.tolist()
+    if not isinstance(data, (list, tuple)) or len(data) not in (3, 6):
+        raise ValueError("expected three or six rows")
+    return data
+
+
+def _square_matrix(rows):
+    """Convert full or compact triangular rows into a square array of real numbers."""
+    n = len(rows)
+    if not all(isinstance(row, (list, tuple)) or (isinstance(row, np.ndarray) and row.ndim == 1)
+               for row in rows):
+        raise ValueError("expected a square or triangular matrix")
+
+    # Pad compact triangles so that zero-padded input follows the same path.
+    lengths = [len(row) for row in rows]
+    if lengths == list(range(n, 0, -1)):
+        rows = [[0] * i + list(row) for i, row in enumerate(rows)]
+    elif lengths == list(range(1, n + 1)):
+        rows = [list(row) + [0] * (n - len(row)) for row in rows]
+    elif lengths != [n] * n:
+        raise ValueError("expected a square or triangular matrix")
+
+    matrix = np.asarray(rows)
+    if matrix.shape != (n, n):
+        raise ValueError("expected a square or triangular matrix")
+    if np.iscomplexobj(matrix):
+        raise ValueError("matrix entries must be real")
+    try:
+        return matrix.astype(float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("not all entries are numbers") from exc
+
+
+def _voigt_matrices(data, size):
+    """Return a symmetric stiffness matrix and its inverse in Voigt notation."""
+    matrix = _square_matrix(_matrix_rows(data))
+    if not np.isfinite(matrix).all():
+        raise ValueError("matrix entries must be finite")
+    if len(matrix) != size:
+        if len(matrix) == 3:
+            raise TypeError("is a 2D material")
+        raise ValueError("expected a 3 by 3 matrix for a 2D material")
+
+    if not np.any(np.tril(matrix, -1)):
+        matrix += np.triu(matrix, 1).T
+    elif not np.any(np.triu(matrix, 1)):
+        matrix += np.tril(matrix, -1).T
+    elif np.linalg.norm(matrix - matrix.T) > 1e-3:
+        raise ValueError("matrix should be symmetric, or triangular")
+    else:
+        matrix = 0.5 * matrix + 0.5 * matrix.T
+
+    try:
+        compliance = np.linalg.inv(matrix)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("matrix is singular") from exc
+    if not np.isfinite(compliance).all():
+        raise ValueError("matrix inverse must be finite")
+    return matrix, compliance
+
+
+def from_matrix(matrix):
+    """Build an elastic tensor from a full or triangular stiffness matrix.
+
+    Accept whitespace-separated text, JSON, nested lists or a NumPy array.
+    A 3 by 3 matrix (N/m) gives Elastic2D. A 6 by 6 matrix (GPa) gives
+    ElasticOrtho if it has orthorhombic form in the supplied axes, and Elastic
+    otherwise. Use Elastic(matrix) to request the general 3D formulas explicitly.
+    Invertible but mechanically unstable tensors can be inspected with eigenvalues().
     """
+    rows = _matrix_rows(matrix)
+    if len(rows) == 3:
+        return Elastic2D(rows)
+
+    tensor = Elastic(rows)
+    return ElasticOrtho(tensor) if tensor.isOrthorhombic() else tensor
+
+
+class Elastic:
+    """General 3D elastic tensor from a 6 by 6 stiffness matrix in GPa."""
 
     def __init__(self, s):
-        """Initialize the elastic tensor from a string"""
-
-        # Argument can be a 6-line string, a list of list, or a string representation of the list of list
-
-        # If the argument is JSON, decode it
-        if isinstance(s, str):
-            try:
-                s = json.loads(s)
-            except:
-                pass
-
-        if isinstance(s, np.ndarray) or isinstance(s, list):
-            # If we already have a list or numpy array, fine
-            mat = s
-        elif isinstance(s, str):
-            # Remove braces and pipes
-            s = s.replace("|", " ").replace("(", " ").replace(")", " ")
-
-            # Remove empty lines
-            lines = [line for line in s.split('\n') if line.strip()]
-            if len(lines) == 3:
-                raise TypeError("is a 2D material")
-            if len(lines) != 6:
-                raise ValueError("should have three or six rows")
-
-            # Convert to list of list of floats
-            try:
-                mat = [list(map(float, line.split())) for line in lines]
-            except:
-                raise ValueError("not all entries are numbers")
-        else:
-            raise ValueError("invalid argument as matrix")
-
-        # Make it into a square matrix
-        try:
-            mat = np.array(mat)
-        except:
-            # Is it upper triangular?
-            if list(map(len, mat)) == [6,5,4,3,2,1]:
-                mat = [[0]*i + mat[i] for i in range(6)]
-                mat = np.array(mat)
-            if list(map(len, mat)) == [3,2,1]:
-                mat = [[0]*i + mat[i] for i in range(3)]
-                mat = np.array(mat)
-
-            # Is it lower triangular?
-            if list(map(len, mat)) == [1,2,3,4,5,6]:
-                mat = [mat[i] + [0]*(5-i) for i in range(6)]
-                mat = np.array(mat)
-            if list(map(len, mat)) == [1,2,3]:
-                mat = [mat[i] + [0]*(2-i) for i in range(3)]
-                mat = np.array(mat)
-
-        if not isinstance(mat, np.ndarray):
-            raise ValueError("should be a square or triangular matrix")
-        if mat.shape == (3,3):
-            raise TypeError("is a 2D material")
-        if mat.shape != (6,6):
-            raise ValueError("should be a square or triangular matrix")
-
-        # Check that is is symmetric, or make it symmetric
-        if np.linalg.norm(np.tril(mat, -1)) == 0:
-            mat = mat + np.triu(mat, 1).transpose()
-        if np.linalg.norm(np.triu(mat, 1)) == 0:
-            mat = mat + np.tril(mat, -1).transpose()
-        if np.linalg.norm(mat - mat.transpose()) > 1e-3:
-            raise ValueError("should be symmetric, or triangular")
-        elif np.linalg.norm(mat - mat.transpose()) > 0:
-            # It was almost symmetric: symmetrize it completely
-            mat = 0.5 * (mat + mat.transpose())
-
-        # Store it
-        self.CVoigt = mat
-
-        # Put it in a more useful representation
-        try:
-            self.SVoigt = np.linalg.inv(self.CVoigt)
-        except:
-            raise ValueError("matrix is singular")
+        self.CVoigt, self.SVoigt = _voigt_matrices(s, 6)
 
         VoigtMat = [[0, 5, 4], [5, 1, 3], [4, 3, 2]]
         def SVoigtCoeff(p,q):
@@ -254,6 +261,7 @@ class Elastic:
         return False
 
     def isOrthorhombic(self):
+        """Check the supplied axes, treating couplings below 0.001 GPa in magnitude as zero."""
         def iszero(x): return (abs(x) < 1.e-3)
         return (iszero(self.CVoigt[0][3]) and iszero(self.CVoigt[0][4]) and iszero(self.CVoigt[0][5])
                 and iszero(self.CVoigt[1][3]) and iszero(self.CVoigt[1][4]) and iszero(self.CVoigt[1][5])
@@ -262,11 +270,7 @@ class Elastic:
 
     def isCubic(self):
         def iszero(x): return (abs(x) < 1.e-3)
-        return (iszero(self.CVoigt[0][3]) and iszero(self.CVoigt[0][4]) and iszero(self.CVoigt[0][5])
-                and iszero(self.CVoigt[1][3]) and iszero(self.CVoigt[1][4]) and iszero(self.CVoigt[1][5])
-                and iszero(self.CVoigt[2][3]) and iszero(self.CVoigt[2][4]) and iszero(self.CVoigt[2][5])
-                and iszero(self.CVoigt[3][4]) and iszero(self.CVoigt[3][5]) and iszero(self.CVoigt[4][5])
-                and iszero(self.CVoigt[0][0] - self.CVoigt[1][1]) and iszero(self.CVoigt[0][0] - self.CVoigt[2][2])
+        return (self.isOrthorhombic()
                 and iszero(self.CVoigt[0][0] - self.CVoigt[1][1]) and iszero(self.CVoigt[0][0] - self.CVoigt[2][2])
                 and iszero(self.CVoigt[3][3] - self.CVoigt[4][4]) and iszero(self.CVoigt[3][3] - self.CVoigt[5][5])
                 and iszero(self.CVoigt[0][1] - self.CVoigt[0][2]) and iszero(self.CVoigt[0][1] - self.CVoigt[1][2]))
@@ -342,15 +346,15 @@ class ElasticOrtho(Elastic):
     """An elastic tensor, for the specific case of an orthorhombic system"""
 
     def __init__(self, arg):
-        """Initialize from a matrix, or from an Elastic object"""
-        if isinstance(arg, str):
-            Elastic.__init__(self, arg)
-        elif isinstance(arg, Elastic):
+        """Reuse an existing 3D tensor or read its stiffness matrix."""
+        if isinstance(arg, Elastic):
             self.CVoigt = arg.CVoigt
             self.SVoigt = arg.SVoigt
             self.Smat = arg.Smat
+        elif isinstance(arg, (str, list, tuple, np.ndarray)):
+            super().__init__(arg)
         else:
-            raise TypeError("ElasticOrtho constructor argument should be string or Elastic object")
+            raise TypeError("expected a stiffness matrix or an Elastic object")
 
     def young(self, theta, phi):
         ct2 = math.cos(theta)**2
@@ -438,75 +442,10 @@ class ElasticOrtho(Elastic):
 
 
 class Elastic2D:
-    """Elastic tensor for 2D material, along with methods to access it"""
+    """In-plane elastic tensor from a 3 by 3 stiffness matrix in N/m."""
 
     def __init__(self, s):
-        """Initialize the elastic tensor from a string"""
-
-        # Argument can be a 3-line string, a list of list, or a string representation of the list of list
-        try:
-            if isinstance(json.loads(s), list):
-                s = json.loads(s)
-        except:
-            pass
-
-        if isinstance(s, str):
-            # Remove braces and pipes
-            s = s.replace("|", " ").replace("(", " ").replace(")", " ")
-
-            # Remove empty lines
-            lines = [line for line in s.split('\n') if line.strip()]
-            if len(lines) != 3:
-                raise ValueError("should have three rows")
-
-            # Convert to float
-            try:
-                mat = [list(map(float, line.split())) for line in lines]
-            except:
-                raise ValueError("not all entries are numbers")
-        elif isinstance(s, list):
-            # If we already have a list, simply use it
-            mat = s
-        else:
-            raise ValueError("invalid argument as matrix")
-
-        # Make it into a square matrix
-        try:
-            mat = np.array(mat)
-        except:
-            # Is it upper triangular?
-            if list(map(len, mat)) == [3,2,1]:
-                mat = [ [0]*i + mat[i] for i in range(3) ]
-                mat = np.array(mat)
-
-            # Is it lower triangular?
-            if list(map(len, mat)) == [1,2,3]:
-                mat = [ mat[i] + [0]*(2-i) for i in range(3) ]
-                mat = np.array(mat)
-
-        if not isinstance(mat, np.ndarray):
-            raise ValueError("should be a square or triangular matrix")
-        if mat.shape != (3,3):
-            raise ValueError("should be a square or triangular matrix")
-
-        # Check that is is symmetric, or make it symmetric
-        if np.linalg.norm(np.tril(mat, -1)) == 0:
-            mat = mat + np.triu(mat, 1).transpose()
-        if np.linalg.norm(np.triu(mat, 1)) == 0:
-            mat = mat + np.tril(mat, -1).transpose()
-        if np.linalg.norm(mat - mat.transpose()) > 1e-3:
-            raise ValueError("should be symmetric, or triangular")
-        elif np.linalg.norm(mat - mat.transpose()) > 0:
-            mat = 0.5 * (mat + mat.transpose())
-
-        # Store it
-        self.CVoigt = mat
-
-        # Put it in a more useful representation
-        try:
-            self.SVoigt = np.linalg.inv(self.CVoigt)
-        except:
-            raise ValueError("matrix is singular")
+        self.CVoigt, self.SVoigt = _voigt_matrices(s, 3)
 
         # Store the important components
         self.s11 = self.SVoigt[0][0]
