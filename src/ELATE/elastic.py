@@ -2,7 +2,7 @@
 
 import json
 import math
-from typing import NamedTuple
+from typing import NamedTuple, Tuple
 
 import numpy as np
 from scipy import optimize
@@ -24,50 +24,43 @@ def transverse_direction(theta, phi, chi):
             - math.sin(theta)*math.cos(chi)]
 
 
-# Functions to minimize/maximize
-def minimize(func, dim):
-    """Minimize func(*angles) over two or three angles and return (angles, value)."""
-    return _extrema(func, dim, (1,))[0]
+class Extremum(NamedTuple):
+    """A property value and one set of angles (in radians) at which it occurs.
 
-
-def maximize(func, dim):
-    """Maximize func(*angles) over two or three angles and return (angles, value)."""
-    return _extrema(func, dim, (-1,))[0]
-
-
-def minmax(func, dim):
-    """Return the (angles, value) pairs for the minimum and maximum.
-
-    Pass a function of (theta, phi) or (theta, phi, chi) and set dim to 2 or 3.
-    For tensor.shear and tensor.poisson the two searches share one grid of
-    loading directions. Both return all three angles, including chi.
+    Pass *angles to the corresponding directional method. In 2D the tuple
+    contains only theta. In 3D it contains theta, phi and, when needed, chi.
     """
-    return _extrema(func, dim, (1, -1))
+
+    angles: Tuple[float, ...]
+    value: float
 
 
-def _extrema(func, dim, signs):
-    # Minimize f for sign +1 and -f for sign -1.
-    if dim not in (2, 3):
-        raise ValueError("Expected two or three angles")
+class Extrema(NamedTuple):
+    """Numerical estimates of the global minimum and maximum of a property."""
 
-    # Use the analytical reduction only for the two known tensor methods.
-    tensor = getattr(func, "__self__", None)
-    if dim == 3 and isinstance(tensor, Elastic):
-        if func == tensor.shear:
-            return _transverse_search(tensor.shear_bounds, signs)
-        if func == tensor.poisson:
-            return _transverse_search(tensor.poisson_bounds, signs)
+    minimum: Extremum
+    maximum: Extremum
 
-    # Retain the full grid search for other functions of two or three angles.
-    def search(sign):
-        def objective(x):
-            return sign * func(*x)
 
-        x0 = optimize.brute(objective, ((0, np.pi),) * dim, Ns=25 if dim == 2 else 20, finish=None)
-        x, value = _refine(objective, x0)
-        return x, sign * value
+def _loading_grid():
+    # Opposite loading directions are equivalent, so half the sphere suffices.
+    angles, step = np.linspace(0, np.pi, 25, retstep=True)
+    return [(theta, phi) for theta in angles for phi in angles], step
 
-    return tuple(search(sign) for sign in signs)
+
+def _directional_extrema(func, *, in_plane=False):
+    """Sample the directions once, then refine the best point for each extremum."""
+    if in_plane:
+        grid = [(theta,) for theta in np.linspace(0, np.pi, 100)]
+    else:
+        grid, _ = _loading_grid()
+    values = [func(*x) for x in grid]
+
+    def search(index, sign):
+        angles, value = _refine(lambda x: sign * func(*x), grid[index])
+        return Extremum(tuple(map(float, angles)), float(sign * value))
+
+    return Extrema(search(np.argmin(values), 1), search(np.argmax(values), -1))
 
 
 def _refine(func, x0):
@@ -75,12 +68,11 @@ def _refine(func, x0):
     return optimize.fmin(func, x0, xtol=1e-6, ftol=1e-8, full_output=True, disp=False)[:2]
 
 
-def _transverse_search(bounds, signs):
+def _transverse_search(bounds):
     """Optimize over (theta, phi), solving for chi at each loading direction."""
     # min over all three angles = min over loading directions of the transverse
     # minimum, and likewise for the maximum. Each call gives both bounds.
-    angles, step = np.linspace(0, np.pi, 25, retstep=True)
-    grid = [(theta, phi) for theta in angles for phi in angles]
+    grid, step = _loading_grid()
     samples = [bounds(*x) for x in grid]
     axes = np.array([loading_direction(*x) for x in grid])
     cutoff = math.cos(2 * step)
@@ -104,9 +96,9 @@ def _transverse_search(bounds, signs):
         x, value = min(candidates, key=lambda result: result[1])
         b = bounds(*x)
         chi = b.chi_min if sign == 1 else b.chi_max
-        return np.append(x, chi), sign * value
+        return Extremum((float(x[0]), float(x[1]), chi), float(sign * value))
 
-    return tuple(search(sign) for sign in signs)
+    return Extrema(search(1), search(-1))
 
 
 class Bounds(NamedTuple):
@@ -341,6 +333,22 @@ class Elastic:
         """Extrema of Poisson's ratio over chi for fixed theta and phi (radians)."""
         return transverse_extrema(lambda chi: self.poisson(theta, phi, chi))
 
+    def young_extrema(self) -> Extrema:
+        """Find the global extrema of Young's modulus over theta and phi."""
+        return _directional_extrema(self.young)
+
+    def compressibility_extrema(self) -> Extrema:
+        """Find the global extrema of linear compressibility over theta and phi."""
+        return _directional_extrema(self.linear_compressibility)
+
+    def shear_extrema(self) -> Extrema:
+        """Find the global extrema of shear modulus over theta, phi and chi."""
+        return _transverse_search(self.shear_bounds)
+
+    def poisson_extrema(self) -> Extrema:
+        """Find the global extrema of Poisson's ratio over theta, phi and chi."""
+        return _transverse_search(self.poisson_bounds)
+
 
 class ElasticOrtho(Elastic):
     """An elastic tensor, for the specific case of an orthorhombic system"""
@@ -491,6 +499,18 @@ class Elastic2D:
                  + 2*self.s16*ct**3*st
                  + 2*self.s26*st**3*ct)
         return -num/denom
+
+    def young_extrema(self) -> Extrema:
+        """Find the in-plane extrema of Young's modulus over theta."""
+        return _directional_extrema(self.young, in_plane=True)
+
+    def shear_extrema(self) -> Extrema:
+        """Find the in-plane extrema of shear modulus over theta."""
+        return _directional_extrema(self.shear, in_plane=True)
+
+    def poisson_extrema(self) -> Extrema:
+        """Find the in-plane extrema of Poisson's ratio over theta."""
+        return _directional_extrema(self.poisson, in_plane=True)
 
     def eigenvalues(self):
         return np.linalg.eigvalsh(self.CVoigt)

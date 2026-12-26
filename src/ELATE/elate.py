@@ -15,7 +15,6 @@ from io import StringIO
 import requests
 
 import numpy as np
-from scipy import optimize
 
 from ELATE import elastic
 
@@ -671,24 +670,10 @@ def ELATE_main_2D(elas, matrix, sysname, outbuffer):
         print('No further analysis will be performed.</div>')
         return finishWebPage(outbuffer)
 
-    def findMin(func):
-        # We prefer the brute() function to minimize_scalar(), which only does local optimization
-        # But our functions are one-dimensional, which brute() does not accept, so make a wrapper
-        res = optimize.brute(lambda x: func(x[0]), ((0, np.pi),), Ns=100, full_output=True, finish=optimize.fmin)
-        return (res[0][0], res[1])
-
-    def findMax(func):
-        # We prefer the brute() function to minimize_scalar(), which only does local optimization
-        # But our functions are one-dimensional, which brute() does not accept, so make a wrapper
-        res = optimize.brute(lambda x: -func(x[0]), ((0, np.pi),), Ns=100, full_output=True, finish=optimize.fmin)
-        return (res[0][0], -res[1])
-
-    minE = findMin(elas.young)
-    maxE = findMax(elas.young)
-    minG = findMin(elas.shear)
-    maxG = findMax(elas.shear)
-    minNu = findMin(elas.poisson)
-    maxNu = findMax(elas.poisson)
+    minE, maxE = elas.young_extrema()
+    minG, maxG = elas.shear_extrema()
+    minNu, maxNu = elas.poisson_extrema()
+    extrema = (minE, maxE, minG, maxG, minNu, maxNu)
 
     print("""<h3>Variations of the elastic moduli</h3>
                 <table>
@@ -701,33 +686,29 @@ def ELATE_main_2D(elas, matrix, sysname, outbuffer):
 
     print(('<tr><td>Value</td><td>%8.5g N/m</td><td>%8.5g N/m</td>'
            + '<td>%8.5g N/m</td><td>%8.5g N/m</td>'
-           + '<td>%.5g</td><td>%.5g</td><td>Value</td></tr>') % (minE[1], maxE[1], minG[1], maxG[1], minNu[1], maxNu[1]))
+           + '<td>%.5g</td><td>%.5g</td><td>Value</td></tr>') % tuple(point.value for point in extrema))
 
-    anisE = '%8.4g' % (maxE[1] / minE[1])
-    anisG = '%8.4g' % (maxG[1] / minG[1])
-    anisNu = ('%8.4f' % (maxNu[1] / minNu[1])) if minNu[1] * maxNu[1] > 0 else "&infin;"
+    anisE = '%8.4g' % (maxE.value / minE.value)
+    anisG = '%8.4g' % (maxG.value / minG.value)
+    anisNu = ('%8.4f' % (maxNu.value / minNu.value)) if minNu.value * maxNu.value > 0 else "&infin;"
     print(('<tr><td>Anisotropy</td>' + 3 * '<td colspan="2">%s</td>'
            + '<td>Anisotropy</td></tr>') % (anisE, anisG, anisNu))
 
     print('<tr><td>Angle</td>')
-    print('<td>%.2f°</td>' % (minE[0] * 180 / np.pi))
-    print('<td>%.2f°</td>' % (maxE[0] * 180 / np.pi))
-    print('<td>%.2f°</td>' % (minG[0] * 180 / np.pi))
-    print('<td>%.2f°</td>' % (maxG[0] * 180 / np.pi))
-    print('<td>%.2f°</td>' % (minNu[0] * 180 / np.pi))
-    print('<td>%.2f°</td>' % (maxNu[0] * 180 / np.pi))
+    for point in extrema:
+        print('<td>%.2f°</td>' % math.degrees(point.angles[0]))
     print('<td>Axis</td></tr></table>')
 
     print("<h2>Spatial dependence of Young's modulus</h2>")
-    m = 1.2 * maxE[1]
+    m = 1.2 * maxE.value
     makePolarPlot(elas.young, m, "Young's modulus", width=500, height=500, npoints=180)
 
     print("<h2>Spatial dependence of shear modulus</h2>")
-    m = 1.2 * maxG[1]
+    m = 1.2 * maxG.value
     makePolarPlot(elas.shear, m, "Shear modulus", width=500, height=500, npoints=180)
 
     print("<h2>Spatial dependence of Poisson's ratio</h2>")
-    m = 1.2 * max(abs(maxNu[1]), abs(minNu[1]))
+    m = 1.2 * max(abs(maxNu.value), abs(minNu.value))
     makePolarPlotPosNeg(elas.poisson, m, "Poisson's ratio", width=500, height=500, npoints=180)
 
     return finishWebPage(outbuffer)
@@ -778,10 +759,11 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
         print('No further analysis will be performed.</div>')
         return finishWebPage(outbuffer)
 
-    minE, maxE = elastic.minmax(elas.young, 2)
-    minLC, maxLC = elastic.minmax(elas.linear_compressibility, 2)
-    minG, maxG = elastic.minmax(elas.shear, 3)
-    minNu, maxNu = elastic.minmax(elas.poisson, 3)
+    minE, maxE = elas.young_extrema()
+    minLC, maxLC = elas.compressibility_extrema()
+    minG, maxG = elas.shear_extrema()
+    minNu, maxNu = elas.poisson_extrema()
+    extrema = (minE, maxE, minLC, maxLC, minG, maxG, minNu, maxNu)
 
     print("""<h3>Variations of the elastic moduli</h3>
                 <table>
@@ -794,23 +776,23 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
     print(('<tr><td>Value</td><td>%8.5g GPa</td><td>%8.5g GPa</td>'
            + '<td>%8.5g TPa<sup>&ndash;1</sup></td><td>%8.5g TPa<sup>&ndash;1</sup></td>'
            + '<td>%8.5g GPa</td><td>%8.5g GPa</td>'
-           + '<td>%.5g</td><td>%.5g</td><td>Value</td></tr>') % (minE[1], maxE[1], minLC[1], maxLC[1], minG[1], maxG[1], minNu[1], maxNu[1]))
+           + '<td>%.5g</td><td>%.5g</td><td>Value</td></tr>') % tuple(point.value for point in extrema))
 
-    anisE = '%8.4g' % (maxE[1] / minE[1])
-    anisLC = ('%8.4f' % (maxLC[1] / minLC[1])) if minLC[1] > 0 else "&infin;"
-    anisG = '%8.4g' % (maxG[1] / minG[1])
-    anisNu = ('%8.4f' % (maxNu[1] / minNu[1])) if minNu[1] * maxNu[1] > 0 else "&infin;"
+    anisE = '%8.4g' % (maxE.value / minE.value)
+    anisLC = ('%8.4f' % (maxLC.value / minLC.value)) if minLC.value > 0 else "&infin;"
+    anisG = '%8.4g' % (maxG.value / minG.value)
+    anisNu = ('%8.4f' % (maxNu.value / minNu.value)) if minNu.value * maxNu.value > 0 else "&infin;"
     print(('<tr><td>Anisotropy</td>' + 4 * '<td colspan="2">%s</td>' + '<td>Anisotropy</td></tr>') % (anisE, anisLC, anisG, anisNu))
 
     print('<tr><td>Axis</td>')
-    for angles, _ in (minE, maxE, minLC, maxLC, minG, maxG, minNu, maxNu):
-        axis = elastic.loading_direction(*angles[:2])
+    for point in extrema:
+        axis = elastic.loading_direction(*point.angles[:2])
         print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(axis))
     print('<td>Axis</td></tr>')
 
     print('<tr><td></td><td></td><td></td><td></td><td></td>')
-    for angles, _ in (minG, maxG, minNu, maxNu):
-        axis = elastic.transverse_direction(*angles)
+    for point in (minG, maxG, minNu, maxNu):
+        axis = elastic.transverse_direction(*point.angles)
         print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(axis))
     print('<td>Second axis</td></tr></table>')
 
@@ -821,7 +803,7 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
                 <textarea name="job" style="display: none;">%s</textarea>
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "young"))
-    m = 1.2 * maxE[1]
+    m = 1.2 * maxE.value
     makePolarPlot(lambda phi: elas.young(np.pi / 2, phi), m, "Young's modulus in (xy) plane", "xy")
     makePolarPlot(lambda theta: elas.young(theta, 0), m, "Young's modulus in (xz) plane", "xz")
     makePolarPlot(lambda theta: elas.young(theta, np.pi / 2), m, "Young's modulus in (yz) plane", "yz")
@@ -833,7 +815,7 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
                 <textarea name="job" style="display: none;">%s</textarea>
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "lc"))
-    m = 1.2 * max(maxLC[1], abs(minLC[1]))
+    m = 1.2 * max(maxLC.value, abs(minLC.value))
     makePolarPlotPosNeg(lambda phi: elas.linear_compressibility(np.pi / 2, phi), m,
                         "linear compressibility in (xy) plane", "xy")
     makePolarPlotPosNeg(lambda theta: elas.linear_compressibility(theta, 0), m,
@@ -848,7 +830,7 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
                 <textarea name="job" style="display: none;">%s</textarea>
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "shear"))
-    m = 1.2 * maxG[1]
+    m = 1.2 * maxG.value
     makePolarPlot2(lambda x: elas.shear_bounds(np.pi / 2, x), m, "Shear modulus in (xy) plane", "xy")
     makePolarPlot2(lambda x: elas.shear_bounds(x, 0), m, "Shear modulus in (xz) plane", "xz")
     makePolarPlot2(lambda x: elas.shear_bounds(x, np.pi / 2), m, "Shear modulus in (yz) plane", "yz")
@@ -860,7 +842,7 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
                 <textarea name="job" style="display: none;">%s</textarea>
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "poisson"))
-    m = 1.2 * max(abs(maxNu[1]), abs(minNu[1]))
+    m = 1.2 * max(abs(maxNu.value), abs(minNu.value))
     makePolarPlot3(lambda x: elas.poisson_bounds(np.pi / 2, x), m, "Poisson's ratio in (xy) plane", "xy")
     makePolarPlot3(lambda x: elas.poisson_bounds(x, 0), m, "Poisson's ratio in (xz) plane", "xz")
     makePolarPlot3(lambda x: elas.poisson_bounds(x, np.pi / 2), m, "Poisson's ratio in (yz) plane", "yz")
