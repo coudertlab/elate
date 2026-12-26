@@ -3,7 +3,7 @@ import pytest
 from numpy.testing import assert_allclose
 
 from ELATE import Elastic, Elastic2D, ElasticOrtho, Extrema, Extremum
-from ELATE.refdata import examples_3D
+from ELATE.refdata import examples_2D, examples_3D
 
 
 def check_extrema(result, func, n_angles, expected):
@@ -55,3 +55,60 @@ def test_isotropic_extrema(implementation):
     check_extrema(tensor.young_extrema(), tensor.young, n_loading, (4.5, 4.5))
     check_extrema(tensor.shear_extrema(), tensor.shear, n_transverse, (3, 3))
     check_extrema(tensor.poisson_extrema(), tensor.poisson, n_transverse, (-0.25, -0.25))
+
+
+def test_in_plane_competing_extrema():
+    # Both axes are local maxima of E and local minima of nu. A 100-point
+    # grid on [0, pi] includes x but misses y, the better of the two.
+    tensor = Elastic2D([[1, -0.25, 0], [-0.25, 1.0001, 0], [0, 0, 0.25]])
+    stiffest = tensor.young_extrema().maximum
+    most_auxetic = tensor.poisson_extrema().minimum
+    assert_allclose([stiffest.value, most_auxetic.value], [1.0001 - 0.25**2, -0.25], rtol=1e-12)
+    for point in (stiffest, most_auxetic):
+        assert_allclose(point.angles, (np.pi / 2,), atol=1e-12, rtol=0)
+
+
+@pytest.mark.parametrize("alpha", [0., 1e-9, 0.37, np.pi / 4])
+def test_rotated_in_plane_extrema(alpha):
+    # Rotate the compliance diag(1, 2, 1) using the engineering shear convention.
+    c, s = np.cos(alpha), np.sin(alpha)
+    rotation = np.array([[c*c, s*s, -c*s],
+                         [s*s, c*c, c*s],
+                         [2*c*s, -2*c*s, c*c - s*s]])
+    tensor = Elastic2D(np.linalg.inv(rotation @ np.diag([1., 2., 1.]) @ rotation.T))
+
+    # In the original axes, u = sin(theta)^2 gives 1/E = 1 - u + 2u^2,
+    # 1/G = 1 + 8u(1-u) and nu = -2u(1-u) E. Compare u after undoing
+    # the rotation, since several symmetry-related angles can be optimal.
+    def u(point):
+        return np.sin(point.angles[0] - alpha)**2
+
+    young = tensor.young_extrema()
+    shear = tensor.shear_extrema()
+    poisson = tensor.poisson_extrema()
+    check_extrema(young, tensor.young, 1, (0.5, 8/7))
+    check_extrema(shear, tensor.shear, 1, (1/3, 1.))
+    assert_allclose([point.value for point in poisson], [-2 / (1 + 2*np.sqrt(2)), 0], rtol=1e-12, atol=1e-12)
+    assert_allclose([u(young.minimum), u(young.maximum)], [1., 0.25], rtol=1e-12)
+    assert_allclose(u(shear.minimum), 0.5, rtol=1e-12)
+    assert_allclose(u(poisson.minimum), np.sqrt(2) - 1, rtol=1e-12)
+    for point in (shear.maximum, poisson.maximum):
+        assert_allclose(u(point) * (1 - u(point)), 0, atol=1e-12)
+
+
+def test_in_plane_constant_properties():
+    # A zero derivative polynomial is possible even for an anisotropic material.
+    tensor = Elastic2D(np.diag([1., 1/3, 1/4]))
+    check_extrema(tensor.young_extrema(), tensor.young, 1, (1/3, 1.))
+    check_extrema(tensor.shear_extrema(), tensor.shear, 1, (0.25, 0.25))
+    check_extrema(tensor.poisson_extrema(), tensor.poisson, 1, (0., 0.))
+
+
+@pytest.mark.parametrize("factor", [1e-180, 1e180])
+def test_in_plane_poisson_scale_invariance(factor):
+    # Unscaled products of the two quartics would overflow or underflow.
+    tensor = Elastic2D(examples_2D["Pd2O6Se2"])
+    scaled = Elastic2D(tensor.CVoigt * factor)
+    for point, expected in zip(scaled.poisson_extrema(), tensor.poisson_extrema()):
+        assert_allclose(point.value, expected.value, rtol=1e-12)
+        assert_allclose(point.angles, expected.angles, rtol=1e-12)

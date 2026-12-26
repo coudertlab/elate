@@ -5,7 +5,7 @@ import math
 from typing import NamedTuple, Tuple
 
 import numpy as np
-from scipy import optimize
+from scipy import linalg, optimize
 
 __author__ = "Romain Gaillac and François-Xavier Coudert"
 __version__ = "2026.12.25"
@@ -81,12 +81,9 @@ def _loading_grid():
     return [(theta, phi) for theta in angles for phi in angles], step
 
 
-def _directional_extrema(func, *, in_plane=False):
+def _directional_extrema(func):
     """Sample the directions once, then refine the best point for each extremum."""
-    if in_plane:
-        grid = [(theta,) for theta in np.linspace(0, np.pi, 100)]
-    else:
-        grid, _ = _loading_grid()
+    grid, _ = _loading_grid()
     values = [func(*x) for x in grid]
 
     def search(index, sign):
@@ -485,6 +482,40 @@ class ElasticOrtho(Elastic):
         )
 
 
+def _stationary_angles(coefficients):
+    """Find real stationary axes from coefficients in ascending powers of tan(theta)."""
+    scale = np.max(np.abs(coefficients))
+    if scale == 0:
+        # An identically zero derivative means every direction is equivalent.
+        yield 0.0
+        return
+
+    # For p(t) = sum p_i t^i and v = (1, t, ..., t^(n-1)), the last row
+    # of A v = t B v reads -sum_{i<n} p_i t^i = p_n t^n. Keep the full
+    # degree and solve for t = y/x in homogeneous coordinates. This avoids
+    # dividing by a tiny p_n and includes the y axis (x = 0) when p_n = 0.
+    p = np.asarray(coefficients) / scale
+    n = len(p) - 1
+    A = np.eye(n, k=1)
+    A[-1] = -p[:-1]
+    B = np.eye(n)
+    B[-1, -1] = p[-1]
+    y, x = linalg.eigvals(A, B, homogeneous_eigvals=True)
+    for yi, xi in zip(y, x):
+        # Allow for roundoff near repeated real roots.
+        if abs(yi.imag) <= 1e-7 * math.hypot(yi.real, xi.real):
+            yield math.atan2(yi.real, xi.real)
+
+
+def _in_plane_extrema(func, angles):
+    """Evaluate the original directional function at the candidate axes."""
+    points = []
+    for angle in angles:
+        theta = angle % math.pi
+        points.append(Extremum((theta,), float(func(theta))))
+    return Extrema(min(points, key=lambda p: p.value), max(points, key=lambda p: p.value))
+
+
 class Elastic2D:
     """In-plane elastic tensor from a 3 by 3 stiffness matrix in N/m."""
 
@@ -538,15 +569,51 @@ class Elastic2D:
 
     def young_extrema(self) -> Extrema:
         """Find the in-plane extrema of Young's modulus over theta."""
-        return _directional_extrema(self.young, in_plane=True)
+        # With t = tan(theta), factor cos(theta)^4 out of the longitudinal
+        # compliance. Then E = (1 + t^2)^2 / P(t), where
+        # P = s11 + 2 s16 t + (2 s12 + s66) t^2 + 2 s26 t^3 + s22 t^4.
+        # For a stable tensor P > 0. Setting dE/dt = 0 gives the quartic
+        # ((1 + t^2) P' - 4t P) / 2 = 0, as the fifth powers cancel.
+        cross = 2*self.s12 + self.s66
+        coeff = [self.s16, cross - 2*self.s11, 3*(self.s26 - self.s16),
+                 2*self.s22 - cross, -self.s26]
+        return _in_plane_extrema(self.young, _stationary_angles(coeff))
 
     def shear_extrema(self) -> Extrema:
         """Find the in-plane extrema of shear modulus over theta."""
-        return _directional_extrema(self.shear, in_plane=True)
+        # With x = cos(theta), y = sin(theta), use 4 x^2 y^2 = (1 - cos(4 theta))/2
+        # and 4 xy (x^2 - y^2) = sin(4 theta). The shear compliance becomes
+        # 1/G = s66 + k/2 - (k/2) cos(4 theta) + (s26 - s16) sin(4 theta).
+        # Writing this as A + R cos(4 theta - phase) gives G_min = 1/(A+R)
+        # at phase/4 and G_max = 1/(A-R) a further pi/4 away. Evaluate G
+        # directly at both angles to avoid cancellation in A-R.
+        k = self.s11 + self.s22 - 2*self.s12 - self.s66
+        if k == 0 and self.s26 == self.s16:
+            return _in_plane_extrema(self.shear, (0.0,))
+        phase = math.atan2(self.s26 - self.s16, -k/2)
+        return _in_plane_extrema(self.shear, (phase/4, (phase + math.pi)/4))
 
     def poisson_extrema(self) -> Extrema:
         """Find the in-plane extrema of Poisson's ratio over theta."""
-        return _directional_extrema(self.poisson, in_plane=True)
+        # With t = tan(theta), the Voigt vectors for unit longitudinal
+        # and transverse stresses are u = (1, t^2, t) and v = (t^2, 1, -t),
+        # both divided by 1+t^2. The common factors cancel in the ratio
+        # nu = -(v^T S u)/(u^T S u) = -N(t)/P(t), with P as in young_extrema.
+        # Thus dnu/dt = (N P' - P N') / P^2. The seventh powers cancel.
+        # Rescale both strains together before multiplying coefficients.
+        P = np.array([self.s11, 2*self.s16, 2*self.s12 + self.s66, 2*self.s26, self.s22])
+        N = np.array([self.s12, self.s26 - self.s16, self.s11 + self.s22 - self.s66,
+                      self.s16 - self.s26, self.s12])
+        scale = np.max(np.abs(P))
+        P /= scale
+        N /= scale
+
+        # Combine the (i,j) and (j,i) terms of N P' - P N' at degree i+j-1.
+        coeff = np.zeros(7)
+        for i in range(1, 5):
+            for j in range(i):
+                coeff[i+j-1] += (i-j) * (P[i]*N[j] - N[i]*P[j])
+        return _in_plane_extrema(self.poisson, _stationary_angles(coeff))
 
     def eigenvalues(self):
         return np.linalg.eigvalsh(self.CVoigt)
