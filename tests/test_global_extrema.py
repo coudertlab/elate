@@ -26,6 +26,43 @@ def test_loading_extrema(implementation):
                   (-257.706556611, 445.427633630))
 
 
+@pytest.mark.parametrize("i, j, k", [(0, 1, 2), (1, 2, 0), (2, 0, 1)])
+def test_orthorhombic_young_competing_maxima(i, j, k):
+    # In the ij plane, t = n_j^2 gives 1/E = 1 - t + 3t^2 with minimum
+    # 11/12 at t = 1/6. The old grid search picked the slightly worse
+    # local maximum of E along k, where 1/E = 0.917.
+    s = np.full(6, 3.)
+    # Voigt index 3 + k corresponds to shear in the ij plane.
+    s[i], s[k], s[3 + k] = 1., 0.917, 1.
+    tensor = ElasticOrtho(np.diag(1 / s))
+    result = tensor.young_extrema()
+    check_extrema(result, tensor.young, 2, (1/3, 12/11))
+    u = np.square(loading_direction(*result.maximum.angles))
+    assert_allclose(u[[i, j, k]], [5/6, 1/6, 0], atol=1e-12, rtol=0)
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_orthorhombic_young_interior_extremum(sign):
+    # For u_i = n_i^2, 1/E = 5 +/- (u_1^2 + 2 u_2^2 + 4 u_3^2).
+    # The bracket ranges from 4/7 at (4, 2, 1)/7 to 4 on the z axis.
+    s = np.array([5 + sign, 5 + 2*sign, 5 + 4*sign, 10., 10., 10.])
+    tensor = ElasticOrtho(np.diag(1 / s))
+    result = tensor.young_extrema()
+    expected = sorted([1 / (5 + sign * 4/7), 1 / (5 + sign * 4)])
+    check_extrema(result, tensor.young, 2, expected)
+    point = result.maximum if sign > 0 else result.minimum
+    assert_allclose(np.square(loading_direction(*point.angles)), [4/7, 2/7, 1/7], rtol=1e-12)
+
+
+def test_orthorhombic_young_singular_quadratic():
+    # The xy edge is flat and the interior stationary points form a line
+    # in squared coordinates. For t = n_z^2, 1/E = 1 - t + 2t^2.
+    tensor = ElasticOrtho(np.diag([1., 1., 0.5, 1., 1., 0.5]))
+    result = tensor.young_extrema()
+    check_extrema(result, tensor.young, 2, (0.5, 8/7))
+    assert_allclose(np.cos(result.maximum.angles[0])**2, 0.25, rtol=1e-12)
+
+
 @pytest.mark.parametrize("sign, expected, projections", [
     (1, (2., 5.), (0., 1.)),
     (-1, (1., 4.), (1., 0.)),

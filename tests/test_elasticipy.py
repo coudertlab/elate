@@ -60,6 +60,16 @@ def test_directional_properties_against_elasticipy(name, implementation, theta, 
     assert_allclose(tensor.linear_compressibility(theta, phi), lc, rtol=1e-10)
 
 
+@pytest.mark.parametrize("name", ORTHO_EXAMPLES)
+def test_orthorhombic_young_extrema_against_elasticipy(name):
+    tensor = ElasticOrtho(examples_3D[name])
+    young = StiffnessTensor(tensor.CVoigt).Young_modulus
+    for point, expected in zip(tensor.young_extrema(), (young.min()[0], young.max()[0])):
+        assert_allclose(point.value, expected, rtol=1e-8)
+        # Equivalent axes can differ between the two implementations.
+        assert_allclose(young.eval(loading_direction(*point.angles)), point.value, rtol=1e-12)
+
+
 @pytest.mark.parametrize("name, implementation", TENSORS)
 def test_compressibility_extrema_against_elasticipy(name, implementation):
     tensor = implementation(examples_3D[name])

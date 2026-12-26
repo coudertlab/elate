@@ -435,6 +435,49 @@ class ElasticOrtho(Elastic):
         s23 = self.Smat[1][1][2][2]
         return 1/(ct2**2*s33 + 2*cf2*ct2*s13*st2 + cf2*ct2*s55*st2 + 2*ct2*s23*sf2*st2 + ct2*s44*sf2*st2 + cf2**2*s11*st2**2 + 2*cf2*s12*sf2*st2**2 + cf2*s66*sf2*st2**2 + s22*sf2**2*st2**2)
 
+    def young_extrema(self) -> Extrema:
+        """Find the global extrema of Young's modulus in orthorhombic axes."""
+        # Only even powers of the direction cosines occur. Thus u_i = n_i^2
+        # maps the sphere onto the triangle u_i >= 0, sum(u) = 1. Collecting
+        # terms in q = 1/E = S_ijkl n_i n_j n_k n_l gives q(u) = u^T Q u.
+        # For a stable tensor q > 0, so its extrema and those of E occur
+        # at the same directions, with minimum and maximum interchanged.
+        # For example, the coefficient of u_1 u_2 is 2 S_12 + S_66 in
+        # engineering Voigt notation, so Q_12 = S_12 + S_66/2.
+        s = self.SVoigt
+        xy = s[0, 1] + s[5, 5] / 2
+        xz = s[0, 2] + s[4, 4] / 2
+        yz = s[1, 2] + s[3, 3] / 2
+        Q = np.array([[s[0, 0], xy, xz],
+                      [xy, s[1, 1], yz],
+                      [xz, yz, s[2, 2]]])
+
+        # Check the three vertices, then stationary points on each edge
+        # and in the interior. Restrict Q and u to the nonzero coordinates.
+        # A Lagrange multiplier for sum(u) = 1 gives Q u = lambda 1.
+        # Multiplying by u^T gives lambda = q(u) > 0. Hence solve Q v = 1
+        # and normalize u = v / sum(v), retaining only positive coordinates.
+        candidates = list(np.eye(3))
+        for indices in ([0, 1], [0, 2], [1, 2], [0, 1, 2]):
+            try:
+                v = np.linalg.solve(Q[np.ix_(indices, indices)], np.ones(len(indices)))
+            except np.linalg.LinAlgError:
+                # If a stationary point exists, any null vector d satisfies
+                # 0 = d^T Q u = lambda sum(d). Moving along d preserves
+                # both q and sum(u) until we reach an already checked boundary.
+                continue
+            if np.all(v > 0):
+                u = np.zeros(3)
+                u[indices] = v / v.sum()
+                candidates.append(u)
+
+        points = []
+        for u in candidates:
+            x, y, z = np.sqrt(u)
+            angles = (math.atan2(math.hypot(x, y), z), math.atan2(y, x))
+            points.append(Extremum(angles, float(self.young(*angles))))
+        return Extrema(min(points, key=lambda p: p.value), max(points, key=lambda p: p.value))
+
     def linear_compressibility(self, theta, phi):
         ct2 = math.cos(theta)**2
         cf2 = math.cos(phi)**2
