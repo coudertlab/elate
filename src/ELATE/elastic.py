@@ -41,6 +41,39 @@ class Extrema(NamedTuple):
     minimum: Extremum
     maximum: Extremum
 
+    @property
+    def anisotropy(self) -> float:
+        """Return max/min, or infinity if the range includes zero.
+
+        For an entirely negative Poisson's ratio, ELATE's signed convention
+        gives a ratio at or below one.
+        """
+        low, high = self.minimum.value, self.maximum.value
+        return math.inf if low <= 0 <= high else high / low
+
+
+class IsotropicModuli(NamedTuple):
+    """Isotropic moduli in GPa and dimensionless Poisson's ratio."""
+
+    bulk: float
+    young: float
+    shear: float
+    poisson: float
+
+
+class Averages(NamedTuple):
+    """Polycrystalline averages in Voigt, Reuss and Hill order."""
+
+    voigt: IsotropicModuli
+    reuss: IsotropicModuli
+    hill: IsotropicModuli
+
+
+def _isotropic_moduli(bulk, shear):
+    young = 1 / (1 / (3 * shear) + 1 / (9 * bulk))
+    poisson = (1 - 3 * shear / (3 * bulk + shear)) / 2
+    return IsotropicModuli(float(bulk), float(young), float(shear), float(poisson))
+
 
 def _loading_grid():
     # Opposite loading directions are equivalent, so half the sphere suffices.
@@ -299,7 +332,8 @@ class Elastic:
                    for i in range(3) for j in range(3) for k in range(3) for l in range(3) ])
         return -r1/r2
 
-    def averages(self):
+    def averages(self) -> Averages:
+        """Return the Voigt, Reuss and Hill estimates of the isotropic moduli."""
         A = (self.CVoigt[0][0] + self.CVoigt[1][1] + self.CVoigt[2][2]) / 3
         B = (self.CVoigt[1][2] + self.CVoigt[0][2] + self.CVoigt[0][1]) / 3
         C = (self.CVoigt[3][3] + self.CVoigt[4][4] + self.CVoigt[5][5]) / 3
@@ -316,9 +350,11 @@ class Elastic:
         KH = (KV + KR) / 2
         GH = (GV + GR) / 2
 
-        return [ [KV, 1/(1/(3*GV) + 1/(9*KV)), GV, (1 - 3*GV/(3*KV+GV))/2],
-                 [KR, 1/(1/(3*GR) + 1/(9*KR)), GR, (1 - 3*GR/(3*KR+GR))/2],
-                 [KH, 1/(1/(3*GH) + 1/(9*KH)), GH, (1 - 3*GH/(3*KH+GH))/2] ]
+        return Averages(
+            voigt=_isotropic_moduli(KV, GV),
+            reuss=_isotropic_moduli(KR, GR),
+            hill=_isotropic_moduli(KH, GH),
+        )
 
     def eigenvalues(self):
         return np.linalg.eigvalsh(self.CVoigt)

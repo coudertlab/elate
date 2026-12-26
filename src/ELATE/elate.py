@@ -17,6 +17,7 @@ import requests
 import numpy as np
 
 from ELATE import elastic
+from .analysis import analyze
 
 __author__ = "Romain Gaillac and François-Xavier Coudert"
 __version__ = "2026.12.25"
@@ -637,14 +638,27 @@ def ELATE(matrix, sysname):
     if elas is None:
         return finishWebPage(outbuffer)
 
-    if elas.is2D():
-        return ELATE_main_2D(elas, matrix, sysname, outbuffer)
-    else:
-        return ELATE_main_3D(elas, matrix, sysname, outbuffer)
+    result = analyze(elas)
+    if result.dimension == 2:
+        return ELATE_main_2D(elas, result, sysname, outbuffer)
+    return ELATE_main_3D(elas, result, matrix, sysname, outbuffer)
 
 
-def ELATE_main_2D(elas, matrix, sysname, outbuffer):
-    """Performs the calculations and plots properties for 2D materials"""
+def _print_anisotropy(result):
+    def cell(ratio, spec):
+        value = "&infin;" if math.isinf(ratio) else format(ratio, spec)
+        return f'<td colspan="2">{value}</td>'
+
+    cells = cell(result.young.anisotropy, "8.4g")
+    if result.compressibility is not None:
+        cells += cell(result.compressibility.anisotropy, "8.4f")
+    cells += cell(result.shear.anisotropy, "8.4g")
+    cells += cell(result.poisson.anisotropy, "8.4f")
+    print(f'<tr><td>Anisotropy</td>{cells}<td>Anisotropy</td></tr>')
+
+
+def ELATE_main_2D(elas, result, sysname, outbuffer):
+    """Display the numerical summary and polar plots for a 2D material."""
 
     print('<h2>Summary of the properties (2D material)</h2>')
 
@@ -661,19 +675,15 @@ def ELATE_main_2D(elas, matrix, sysname, outbuffer):
     <th>&lambda;<sub>2</sub></th>
     <th>&lambda;<sub>3</sub></th>
     </tr><tr>''')
-    eigenval = elas.eigenvalues()
-    print((3 * '<td>%7.5g N/m</td>') % tuple(eigenval))
+    print((3 * '<td>%7.5g N/m</td>') % result.eigenvalues)
     print('</tr></table>')
 
-    if eigenval[0] <= 0:
-        print('<div class="error">Stiffness matrix is not definite positive, crystal is mechanically unstable<br/>')
+    if not result.stable:
+        print('<div class="error">The stiffness matrix is not positive definite. The crystal is mechanically unstable.<br/>')
         print('No further analysis will be performed.</div>')
         return finishWebPage(outbuffer)
 
-    minE, maxE = elas.young_extrema()
-    minG, maxG = elas.shear_extrema()
-    minNu, maxNu = elas.poisson_extrema()
-    extrema = (minE, maxE, minG, maxG, minNu, maxNu)
+    extrema = (*result.young, *result.shear, *result.poisson)
 
     print("""<h3>Variations of the elastic moduli</h3>
                 <table>
@@ -688,11 +698,7 @@ def ELATE_main_2D(elas, matrix, sysname, outbuffer):
            + '<td>%8.5g N/m</td><td>%8.5g N/m</td>'
            + '<td>%.5g</td><td>%.5g</td><td>Value</td></tr>') % tuple(point.value for point in extrema))
 
-    anisE = '%8.4g' % (maxE.value / minE.value)
-    anisG = '%8.4g' % (maxG.value / minG.value)
-    anisNu = ('%8.4f' % (maxNu.value / minNu.value)) if minNu.value * maxNu.value > 0 else "&infin;"
-    print(('<tr><td>Anisotropy</td>' + 3 * '<td colspan="2">%s</td>'
-           + '<td>Anisotropy</td></tr>') % (anisE, anisG, anisNu))
+    _print_anisotropy(result)
 
     print('<tr><td>Angle</td>')
     for point in extrema:
@@ -700,22 +706,22 @@ def ELATE_main_2D(elas, matrix, sysname, outbuffer):
     print('<td>Axis</td></tr></table>')
 
     print("<h2>Spatial dependence of Young's modulus</h2>")
-    m = 1.2 * maxE.value
+    m = 1.2 * result.young.maximum.value
     makePolarPlot(elas.young, m, "Young's modulus", width=500, height=500, npoints=180)
 
     print("<h2>Spatial dependence of shear modulus</h2>")
-    m = 1.2 * maxG.value
+    m = 1.2 * result.shear.maximum.value
     makePolarPlot(elas.shear, m, "Shear modulus", width=500, height=500, npoints=180)
 
     print("<h2>Spatial dependence of Poisson's ratio</h2>")
-    m = 1.2 * max(abs(maxNu.value), abs(minNu.value))
+    m = 1.2 * max(abs(point.value) for point in result.poisson)
     makePolarPlotPosNeg(elas.poisson, m, "Poisson's ratio", width=500, height=500, npoints=180)
 
     return finishWebPage(outbuffer)
 
 
-def ELATE_main_3D(elas, matrix, sysname, outbuffer):
-    """Performs the calculations and plots properties for 3D materials"""
+def ELATE_main_3D(elas, result, matrix, sysname, outbuffer):
+    """Display the numerical summary and polar plots for a 3D material."""
 
     # NumPy's display format cannot be parsed back by the 3D plot forms.
     if not isinstance(matrix, str):
@@ -729,17 +735,18 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
         print(("   " + 6 * "%7.5g  ") % tuple(elas.CVoigt[i]))
     print('</pre>')
 
-    avg = elas.averages()
-    print('<h3>Average properties</h3>')
-
-    print("<table><tr><th>Averaging scheme</th><th>Bulk modulus</th><th>Young's modulus</th><th>Shear modulus</th><th>Poisson's ratio</th></tr>")
-    print(('<tr><td>Voigt</td><td><em>K</em><sub>V</sub> = %7.5g GPa</td><td><em>E</em><sub>V</sub> = %7.5g GPa</td>'
-           + '<td><em>G</em><sub>V</sub> = %7.5g GPa</td><td><em>&nu;</em><sub>V</sub> = %.5g</td></tr>') % tuple(avg[0]))
-    print(('<tr><td>Reuss</td><td><em>K</em><sub>R</sub> = %7.5g GPa</td><td><em>E</em><sub>R</sub> = %7.5g GPa</td>'
-           + '<td><em>G</em><sub>R</sub> = %7.5g GPa</td><td><em>&nu;</em><sub>R</sub> = %.5g</td></tr>') % tuple(avg[1]))
-    print(('<tr><td>Hill</td><td><em>K</em><sub>H</sub> = %7.5g GPa</td><td><em>E</em><sub>H</sub> = %7.5g GPa</td>'
-           + '<td><em>G</em><sub>H</sub> = %7.5g GPa</td><td><em>&nu;</em><sub>H</sub> = %.5g</td></tr>') % tuple(avg[2]))
-    print('</table>')
+    avg = result.averages
+    if avg is not None:
+        print('<h3>Average properties</h3>')
+        print("<table><tr><th>Averaging scheme</th><th>Bulk modulus</th><th>Young's modulus</th>"
+              "<th>Shear modulus</th><th>Poisson's ratio</th></tr>")
+        for name, label, moduli in (("Voigt", "V", avg.voigt), ("Reuss", "R", avg.reuss), ("Hill", "H", avg.hill)):
+            print(f'<tr><td>{name}</td>'
+                  f'<td><em>K</em><sub>{label}</sub> = {moduli.bulk:7.5g} GPa</td>'
+                  f'<td><em>E</em><sub>{label}</sub> = {moduli.young:7.5g} GPa</td>'
+                  f'<td><em>G</em><sub>{label}</sub> = {moduli.shear:7.5g} GPa</td>'
+                  f'<td><em>&nu;</em><sub>{label}</sub> = {moduli.poisson:.5g}</td></tr>')
+        print('</table>')
 
     print('''<h3>Eigenvalues of the stiffness matrix</h3>
     <table><tr>
@@ -750,20 +757,15 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
     <th>&lambda;<sub>5</sub></th>
     <th>&lambda;<sub>6</sub></th>
     </tr><tr>''')
-    eigenval = elas.eigenvalues()
-    print((6 * '<td>%7.5g GPa</td>') % tuple(eigenval))
+    print((6 * '<td>%7.5g GPa</td>') % result.eigenvalues)
     print('</tr></table>')
 
-    if eigenval[0] <= 0:
-        print('<div class="error">Stiffness matrix is not definite positive, crystal is mechanically unstable<br/>')
+    if not result.stable:
+        print('<div class="error">The stiffness matrix is not positive definite. The crystal is mechanically unstable.<br/>')
         print('No further analysis will be performed.</div>')
         return finishWebPage(outbuffer)
 
-    minE, maxE = elas.young_extrema()
-    minLC, maxLC = elas.compressibility_extrema()
-    minG, maxG = elas.shear_extrema()
-    minNu, maxNu = elas.poisson_extrema()
-    extrema = (minE, maxE, minLC, maxLC, minG, maxG, minNu, maxNu)
+    extrema = (*result.young, *result.compressibility, *result.shear, *result.poisson)
 
     print("""<h3>Variations of the elastic moduli</h3>
                 <table>
@@ -778,11 +780,7 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
            + '<td>%8.5g GPa</td><td>%8.5g GPa</td>'
            + '<td>%.5g</td><td>%.5g</td><td>Value</td></tr>') % tuple(point.value for point in extrema))
 
-    anisE = '%8.4g' % (maxE.value / minE.value)
-    anisLC = ('%8.4f' % (maxLC.value / minLC.value)) if minLC.value > 0 else "&infin;"
-    anisG = '%8.4g' % (maxG.value / minG.value)
-    anisNu = ('%8.4f' % (maxNu.value / minNu.value)) if minNu.value * maxNu.value > 0 else "&infin;"
-    print(('<tr><td>Anisotropy</td>' + 4 * '<td colspan="2">%s</td>' + '<td>Anisotropy</td></tr>') % (anisE, anisLC, anisG, anisNu))
+    _print_anisotropy(result)
 
     print('<tr><td>Axis</td>')
     for point in extrema:
@@ -791,7 +789,7 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
     print('<td>Axis</td></tr>')
 
     print('<tr><td></td><td></td><td></td><td></td><td></td>')
-    for point in (minG, maxG, minNu, maxNu):
+    for point in (*result.shear, *result.poisson):
         axis = elastic.transverse_direction(*point.angles)
         print('<td>%.4f<br />%.4f<br />%.4f</td>' % tuple(axis))
     print('<td>Second axis</td></tr></table>')
@@ -803,7 +801,7 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
                 <textarea name="job" style="display: none;">%s</textarea>
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "young"))
-    m = 1.2 * maxE.value
+    m = 1.2 * result.young.maximum.value
     makePolarPlot(lambda phi: elas.young(np.pi / 2, phi), m, "Young's modulus in (xy) plane", "xy")
     makePolarPlot(lambda theta: elas.young(theta, 0), m, "Young's modulus in (xz) plane", "xz")
     makePolarPlot(lambda theta: elas.young(theta, np.pi / 2), m, "Young's modulus in (yz) plane", "yz")
@@ -815,7 +813,7 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
                 <textarea name="job" style="display: none;">%s</textarea>
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "lc"))
-    m = 1.2 * max(maxLC.value, abs(minLC.value))
+    m = 1.2 * max(abs(point.value) for point in result.compressibility)
     makePolarPlotPosNeg(lambda phi: elas.linear_compressibility(np.pi / 2, phi), m,
                         "linear compressibility in (xy) plane", "xy")
     makePolarPlotPosNeg(lambda theta: elas.linear_compressibility(theta, 0), m,
@@ -830,7 +828,7 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
                 <textarea name="job" style="display: none;">%s</textarea>
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "shear"))
-    m = 1.2 * maxG.value
+    m = 1.2 * result.shear.maximum.value
     makePolarPlot2(lambda x: elas.shear_bounds(np.pi / 2, x), m, "Shear modulus in (xy) plane", "xy")
     makePolarPlot2(lambda x: elas.shear_bounds(x, 0), m, "Shear modulus in (xz) plane", "xz")
     makePolarPlot2(lambda x: elas.shear_bounds(x, np.pi / 2), m, "Shear modulus in (yz) plane", "yz")
@@ -842,7 +840,7 @@ def ELATE_main_3D(elas, matrix, sysname, outbuffer):
                 <textarea name="job" style="display: none;">%s</textarea>
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "poisson"))
-    m = 1.2 * max(abs(maxNu.value), abs(minNu.value))
+    m = 1.2 * max(abs(point.value) for point in result.poisson)
     makePolarPlot3(lambda x: elas.poisson_bounds(np.pi / 2, x), m, "Poisson's ratio in (xy) plane", "xy")
     makePolarPlot3(lambda x: elas.poisson_bounds(x, 0), m, "Poisson's ratio in (xz) plane", "xz")
     makePolarPlot3(lambda x: elas.poisson_bounds(x, np.pi / 2), m, "Poisson's ratio in (yz) plane", "yz")

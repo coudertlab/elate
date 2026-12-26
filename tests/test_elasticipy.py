@@ -76,16 +76,16 @@ def test_averages_against_elasticipy(name):
 
     # Each average is isotropic, so any orthogonal pair of directions will do.
     x, y = [1, 0, 0], [0, 1, 0]
-    expected = []
-    for avg in (reference.Voigt_average(), reference.Reuss_average(), reference.Hill_average()):
-        expected.append([
-            avg.bulk_modulus,
-            avg.Young_modulus.eval(x),
-            avg.shear_modulus.eval(x, y),
-            avg.Poisson_ratio.eval(x, y),
-        ])
-
-    assert_allclose(tensor.averages(), expected, rtol=1e-10)
+    averages = tensor.averages()
+    for actual, expected in (
+        (averages.voigt, reference.Voigt_average()),
+        (averages.reuss, reference.Reuss_average()),
+        (averages.hill, reference.Hill_average()),
+    ):
+        assert_allclose(actual.bulk, expected.bulk_modulus, rtol=1e-10)
+        assert_allclose(actual.young, expected.Young_modulus.eval(x), rtol=1e-10)
+        assert_allclose(actual.shear, expected.shear_modulus.eval(x, y), rtol=1e-10)
+        assert_allclose(actual.poisson, expected.Poisson_ratio.eval(x, y), rtol=1e-10)
 
 
 def numerical_extrema(func):

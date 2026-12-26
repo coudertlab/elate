@@ -119,4 +119,5 @@ def test_indefinite_matrix(constructor, size):
     # The matrix is invertible. The report checks stability after construction.
     report = render_report(data)
     assert "mechanically unstable" in report
+    assert "Average properties" not in report
     assert "Variations of the elastic moduli" not in report
