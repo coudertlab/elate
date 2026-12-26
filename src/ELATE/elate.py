@@ -14,10 +14,9 @@ from html import escape
 from io import StringIO
 import requests
 
-import numpy as np
-
 from ELATE import elastic
 from .analysis import analyze
+from .sampling import sample_polar, sample_surface
 
 __author__ = "Romain Gaillac and François-Xavier Coudert"
 __version__ = "2026.12.25"
@@ -144,350 +143,110 @@ def write3DPlotData(dataX, dataY, dataZ, dataR, n, opacity=1.0):
     print(json.dumps(js, indent=3).replace('\"', '') + ";")
 
 
-def make3DPlot(func, legend='', width=600, height=600, npoints=200):
+# The colors, opacity and hover labels belong to the web presentation.
+_SURFACE_STYLE = {
+    "value": (1, 1.0), "positive": (1, 1.0), "negative": (2, 1.0),
+    "minimum": (1, 1.0), "maximum": (3, 0.5),
+    "negative_minimum": (2, 0.5), "positive_minimum": (1, 1.0),
+}
 
-    str1 = legend.split("\'")[0]
-    str2 = legend.split("\'")[1]
 
-    u = np.linspace(0, np.pi, npoints)
-    v = np.linspace(0, 2*np.pi, 2*npoints)
-    r = np.zeros(len(u)*len(v))
+def _surface_labels(surface, property_name, branch):
+    """Format the sampled property and direction for Plotly's hover text."""
+    scale = 100 if property_name == "poisson" else 10
+    if property_name == "young":
+        prefix, unit = "'E = ", " GPa"
+    elif property_name == "compressibility":
+        prefix = "'β = -" if branch == "negative" else "'β = "
+        unit = " TPa'+'-1'.sup()+'"
+    else:
+        symbol = "G" if property_name == "shear" else "ν"
+        bound = "max" if branch == "maximum" else "min"
+        prefix = f"'{symbol}'+'{bound}'.sub()+' = "
+        unit = "GPa" if property_name == "shear" else ""
 
-    dataX = [[0.0 for i in range(len(v))] for j in range(len(u))]
-    dataY = [[0.0 for i in range(len(v))] for j in range(len(u))]
-    dataZ = [[0.0 for i in range(len(v))] for j in range(len(u))]
-    dataR = [["0.0" for i in range(len(v))] for j in range(len(u))]
+    def degrees(angle):
+        return int(scale * angle * 180 / math.pi) / scale
 
-    count = 0
-    for cu in range(len(u)):
-        for cv in range(len(v)):
-            r_tmp = func(u[cu], v[cv])
-            z = r_tmp * np.cos(u[cu])
-            x = r_tmp * np.sin(u[cu]) * np.cos(v[cv])
-            y = r_tmp * np.sin(u[cu]) * np.sin(v[cv])
-            dataX[cu][cv] = x
-            dataY[cu][cv] = y
-            dataZ[cu][cv] = z
-            dataR[cu][cv] = "'E = "+str(float(int(10*r_tmp))/10.0)+" GPa, "+"\u03B8 = "+str(float(int(10*u[cu]*180/np.pi))/10.0)+"\u00B0, "+"\u03c6 = "+str(float(int(10*v[cv]*180/np.pi))/10.0)+"\u00B0'"
-            count = count+1
+    def label(value, theta, phi):
+        if branch == "negative":
+            value = abs(value)
+        return f"{prefix}{int(scale * value) / scale}{unit}, θ = {theta}°, φ = {phi}°'"
 
+    azimuths = [degrees(phi) for phi in surface.phi]
+    return [[label(value, theta, phi) for value, phi in zip(row, azimuths)]
+            for theta, row in zip(map(degrees, surface.theta), surface.values)]
+
+
+def _plot_surfaces(tensor, property_name, legend):
+    surfaces = sample_surface(tensor, property_name)
     i = random.randint(0, 100000)
     print('<div class="plot3D">')
-    print('<div id="box%d" style="width: %dpx; height: %dpx; display:block;"></div>' % (i, width, height))
+    print('<div id="box%d" style="width: 600px; height: 600px; display:block;"></div>' % i)
     print('</div>')
     print('<script type="text/javascript">')
-    print("var trace =")
-    write3DPlotData(dataX, dataY, dataZ, dataR, 1)
-    print("var data = [trace]")
+    traces = []
+    for index, (branch, surface) in enumerate(surfaces.items(), 1):
+        trace = "trace" if len(surfaces) == 1 else f"trace{index}"
+        traces.append(trace)
+        print(f"var {trace} =")
+        labels = _surface_labels(surface, property_name, branch)
+        write3DPlotData(surface.x.tolist(), surface.y.tolist(), surface.z.tolist(),
+                        labels, *_SURFACE_STYLE[branch])
+    print("var data = [" + ", ".join(traces) + "]")
     print("var layout =")
-    layout = {"title": "\'"+str1+"\\"+"\'"+str2+"\'", "width": "650", "height": "700", "autosize": "false", "autorange": "true", "margin": "{l: 65, r: 50, b: 65, t: 90}"}
-    print(json.dumps(layout, indent=3).replace('\\\\', '\\').replace('\"', '') + ";")
-    print("Plotly.newPlot('box%d',data,layout);" % (i))
+    title = "'" + legend.replace("'", "\\'") + "'"
+    layout = {"title": title, "width": "650", "height": "700", "autosize": "false",
+              "autorange": "true", "margin": "{l: 65, r: 50, b: 65, t: 90}"}
+    print(json.dumps(layout, indent=3).replace('\\\\', '\\').replace('"', '') + ";")
+    print("Plotly.newPlot('box%d',data,layout);" % i)
     print('</script>')
-
-
-def make3DPlotPosNeg(func, legend='', width=600, height=600, npoints=200):
-
-  u = np.linspace(0, np.pi, npoints)
-  v = np.linspace(0, 2*np.pi, 2*npoints)
-
-  dataX1 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataY1 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataZ1 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataR1 = [["0.0" for i in range(len(v))] for j in range(len(u))]
-
-  count = 0
-  for cu in range(len(u)):
-    for cv in range(len(v)):
-      r_tmp = max(0, func(u[cu], v[cv]))
-      z = r_tmp * np.cos(u[cu])
-      x = r_tmp * np.sin(u[cu]) * np.cos(v[cv])
-      y = r_tmp * np.sin(u[cu]) * np.sin(v[cv])
-      dataX1[cu][cv] = x
-      dataY1[cu][cv] = y
-      dataZ1[cu][cv] = z
-      dataR1[cu][cv] = "'"+"\u03B2 = "+str(float(int(10*r_tmp))/10.0)+" TPa'"+"+'-1'.sup()+"+"', \u03B8 = "+str(float(int(10*u[cu]*180/np.pi))/10.0)+"\u00B0, "+"\u03c6 = "+str(float(int(10*v[cv]*180/np.pi))/10.0)+"\u00B0'"
-      count = count+1
-
-  dataX2 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataY2 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataZ2 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataR2 = [["0.0" for i in range(len(v))] for j in range(len(u))]
-
-  count = 0
-  for cu in range(len(u)):
-    for cv in range(len(v)):
-      r_tmp = max(0, -func(u[cu], v[cv]))
-      z = r_tmp * np.cos(u[cu])
-      x = r_tmp * np.sin(u[cu]) * np.cos(v[cv])
-      y = r_tmp * np.sin(u[cu]) * np.sin(v[cv])
-      dataX2[cu][cv] = x
-      dataY2[cu][cv] = y
-      dataZ2[cu][cv] = z
-      dataR2[cu][cv] = "'"+"\u03B2 = -"+str(float(int(10*r_tmp))/10.0)+" TPa'"+"+'-1'.sup()+"+"', \u03B8 = "+str(float(int(10*u[cu]*180/np.pi))/10.0)+"\u00B0, "+"\u03c6 = "+str(float(int(10*v[cv]*180/np.pi))/10.0)+"\u00B0'"
-      count = count+1
-
-  i = random.randint(0, 100000)
-  print('<div class="plot3D">')
-  print('<div id="box%d" style="width: %dpx; height: %dpx; display:block;"></div>' % (i, width, height))
-  print('</div>')
-  print('<script type="text/javascript">')
-  print("var trace1 =")
-  write3DPlotData(dataX1, dataY1, dataZ1, dataR1, 1)
-  print("var trace2 =")
-  write3DPlotData(dataX2, dataY2, dataZ2, dataR2, 2)
-  print("var data = [trace1, trace2]")
-  print("var layout =")
-  layout = {"title": "\'"+legend+"\'", "width": "650", "height": "700", "autosize": "false", "autorange": "true", "margin": "{l: 65, r: 50, b: 65, t: 90}"}
-  print(json.dumps(layout, indent=3).replace('\\\\', '\\').replace('\"', '') + ";")
-  print("Plotly.newPlot('box%d',data,layout);" % (i))
-  print('</script>')
-
-
-def make3DPlot2(func, legend='', width=600, height=600, npoints=200):
-
-  u = np.linspace(0, np.pi, npoints)
-  v = np.linspace(0, np.pi, npoints)
-  w = [v[i]+np.pi for i in range(1,len(v))]
-  v = np.append(v, w)
-
-  dataX1 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataY1 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataZ1 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataR1 = [["0.0" for i in range(len(v))] for j in range(len(u))]
-
-  dataX2 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataY2 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataZ2 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataR2 = [["0.0" for i in range(len(v))] for j in range(len(u))]
-
-  for cu in range(len(u)):
-    for cv in range(len(v)):
-      bounds = func(u[cu], v[cv])
-      z = np.cos(u[cu])
-      x = np.sin(u[cu]) * np.cos(v[cv])
-      y = np.sin(u[cu]) * np.sin(v[cv])
-
-      theta = int(10 * u[cu] * 180 / np.pi) / 10
-      phi = int(10 * v[cv] * 180 / np.pi) / 10
-      angles = f"θ = {theta}°, φ = {phi}°"
-
-      dataX1[cu][cv] = bounds.minimum * x
-      dataY1[cu][cv] = bounds.minimum * y
-      dataZ1[cu][cv] = bounds.minimum * z
-      dataR1[cu][cv] = f"'G'+'min'.sub()+' = {int(10 * bounds.minimum) / 10}GPa, {angles}'"
-
-      dataX2[cu][cv] = bounds.maximum * x
-      dataY2[cu][cv] = bounds.maximum * y
-      dataZ2[cu][cv] = bounds.maximum * z
-      dataR2[cu][cv] = f"'G'+'max'.sub()+' = {int(10 * bounds.maximum) / 10}GPa, {angles}'"
-
-  i = random.randint(0, 100000)
-  print('<div class="plot3D">')
-  print('<div id="box%d" style="width: %dpx; height: %dpx; display:block;"></div>' % (i, width, height))
-  print('</div>')
-  print('<script type="text/javascript">')
-  print("var trace1 =")
-  write3DPlotData(dataX1, dataY1, dataZ1, dataR1, 1)
-  print("var trace2 =")
-  write3DPlotData(dataX2, dataY2, dataZ2, dataR2, 3, 0.5)
-  print("var data = [trace1, trace2]")
-  print("var layout =")
-  layout = {"title": "\'"+legend+"\'", "width":"650", "height":"700" , "autosize":"false", "autorange":"true", "margin": "{l: 65, r: 50, b: 65, t: 90}"}
-  print(json.dumps(layout, indent=3).replace('\\\\','\\').replace('\"','') + ";")
-  print("Plotly.newPlot('box%d',data,layout);" % (i))
-  print('</script>')
-
-
-def _poisson_radii(bounds):
-    """Split the minimum by sign for the red and green plots. Keep the maximum in blue."""
-    return min(0, bounds.minimum), max(0, bounds.minimum), bounds.maximum
-
-
-def make3DPlot3(func, legend='', width=600, height=600, npoints=200):
-
-  str1 = legend.split("\'")[0]
-  str2 = legend.split("\'")[1]
-
-  u = np.linspace(0, np.pi, npoints)
-  v = np.linspace(0, np.pi, npoints)
-  w = [v[i]+np.pi for i in range(1,len(v))]
-  v = np.append(v, w)
-
-  dataX1 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataY1 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataZ1 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataR1 = [["0.0" for i in range(len(v))] for j in range(len(u))]
-
-  dataX2 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataY2 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataZ2 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataR2 = [["0.0" for i in range(len(v))] for j in range(len(u))]
-
-  dataX3 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataY3 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataZ3 = [[0.0 for i in range(len(v))] for j in range(len(u))]
-  dataR3 = [["0.0" for i in range(len(v))] for j in range(len(u))]
-
-  for cu in range(len(u)):
-    for cv in range(len(v)):
-      r1_tmp, r2_tmp, r3_tmp = _poisson_radii(func(u[cu], v[cv]))
-      z = np.cos(u[cu])
-      x = np.sin(u[cu]) * np.cos(v[cv])
-      y = np.sin(u[cu]) * np.sin(v[cv])
-
-      dataX1[cu][cv] = r1_tmp * x
-      dataY1[cu][cv] = r1_tmp * y
-      dataZ1[cu][cv] = r1_tmp * z
-      dataR1[cu][cv] = "'"+"\u03BD'"+"+'min'.sub()+"+"' = "+str(float(int(100*r1_tmp))/100.0)+", "+"\u03B8 = "+str(float(int(100*u[cu]*180/np.pi))/100.0)+"\u00B0, "+"\u03c6 = "+str(float(int(100*v[cv]*180/np.pi))/100.0)+"\u00B0'"
-
-      dataX2[cu][cv] = r2_tmp * x
-      dataY2[cu][cv] = r2_tmp * y
-      dataZ2[cu][cv] = r2_tmp * z
-      dataR2[cu][cv] = "'"+"\u03BD'"+"+'min'.sub()+"+"' = "+str(float(int(100*r2_tmp))/100.0)+", "+"\u03B8 = "+str(float(int(100*u[cu]*180/np.pi))/100.0)+"\u00B0, "+"\u03c6 = "+str(float(int(100*v[cv]*180/np.pi))/100.0)+"\u00B0'"
-
-      dataX3[cu][cv] = r3_tmp * x
-      dataY3[cu][cv] = r3_tmp * y
-      dataZ3[cu][cv] = r3_tmp * z
-      dataR3[cu][cv] = "'"+"\u03BD'"+"+'max'.sub()+"+"' = "+str(float(int(100*r3_tmp))/100.0)+", "+"\u03B8 = "+str(float(int(100*u[cu]*180/np.pi))/100.0)+"\u00B0, "+"\u03c6 = "+str(float(int(100*v[cv]*180/np.pi))/100.0)+"\u00B0'"
-
-  i = random.randint(0, 100000)
-  print('<div class="plot3D">')
-  print('<div id="box%d" style="width: %dpx; height: %dpx; display:block;"></div>' % (i, width, height))
-  print('</div>')
-  print('<script type="text/javascript">')
-  print("var trace1 =")
-  write3DPlotData(dataX1, dataY1, dataZ1, dataR1, 2, 0.5)
-  print("var trace2 =")
-  write3DPlotData(dataX2, dataY2, dataZ2, dataR2, 1, 1.0)
-  print("var trace3 =")
-  write3DPlotData(dataX3, dataY3, dataZ3, dataR3, 3, 0.5)
-  print("var data = [trace1, trace2, trace3]")
-  print("var layout =")
-  layout = {"title": "\'"+str1+"\\"+"\'"+str2+"\'", "width":"650", "height":"700" , "autosize":"false", "autorange":"true", "margin": "{l: 65, r: 50, b: 65, t: 90}"}
-  print(json.dumps(layout, indent=3).replace('\\\\','\\').replace('\"','') + ";")
-  print("Plotly.newPlot('box%d',data,layout);" % (i))
-  print('</script>')
-
-
 
 
 # Polar plot functions
 ################################################################################################
 
-def writePolarPlotData(dataX, dataY, suffix):
-    """Write data for a polar plot, taking care of the center of inversion"""
+_CURVE_COLORS = {
+    "value": "#009010", "positive": "green", "negative": "red",
+    "minimum": "green", "maximum": "blue",
+    "negative_minimum": "red", "positive_minimum": "green",
+}
 
-    print("var dataX" + suffix + " = [")
-    print((len(dataX) * "%.5f,") % tuple(dataX))
-    print(((len(dataX)-1) * "%.5f," + "%.5f") % tuple(-dataX))
+
+def _write_coordinates(name, values):
+    """Write a complete coordinate array over two lines."""
+    mid = len(values) // 2
+    print(f"var {name} = [")
+    print(",".join("%.5f" % value for value in values[:mid]) + ",")
+    print(",".join("%.5f" % value for value in values[mid:]))
     print("];")
-    print("var dataY" + suffix + " = [")
-    print((len(dataX) * "%.5f,") % tuple(dataY))
-    print(((len(dataX)-1) * "%.5f," + "%.5f") % tuple(-dataY))
-    print("];")
 
 
-
-def makePolarPlot(func, maxrad, legend='', p='xy', width=300, height=300, npoints=180, color='#009010', linewidth=2):
-
+def _plot_curves(curves, maxrad, legend, size=300):
     i = random.randint(0, 100000)
     print('<div class="plot">')
-    print('<div id="box%d" class="jxgbox" style="width: %dpx; height: %dpx; display:inline-block;"></div>' % (i, width, height))
+    print('<div id="box%d" class="jxgbox" style="width: %dpx; height: %dpx; display:inline-block;"></div>' % (i, size, size))
     print('<br />%s</div>' % legend)
     print('<script type="text/javascript">')
-    print('var b = JXG.JSXGraph.initBoard(\'box%d\', {boundingbox: [-%f, %f, %f, -%f], axis:true, showcopyright: 0});'
+    print("var b = JXG.JSXGraph.initBoard('box%d', {boundingbox: [-%f, %f, %f, -%f], axis:true, showcopyright: 0});"
           % (i, maxrad, maxrad, maxrad, maxrad))
 
-    u = np.linspace(0, np.pi, npoints)
-    r = list(map(func, u))
-    if (p == "xy"):
-        x = r * np.cos(u)
-        y = r * np.sin(u)
-    else:
-        y = r * np.cos(u)
-        x = r * np.sin(u)
-
-    writePolarPlotData (x, y, "")
-    print("b.create('curve', [dataX,dataY], {strokeColor:'%s', strokeWidth: %d});" % (color, linewidth))
+    commands = []
+    for index, (branch, curve) in enumerate(curves.items(), 1):
+        suffix = "" if len(curves) == 1 else str(index)
+        _write_coordinates("dataX" + suffix, curve.x)
+        _write_coordinates("dataY" + suffix, curve.y)
+        color = _CURVE_COLORS[branch]
+        commands.append(f"b.create('curve', [dataX{suffix},dataY{suffix}], {{strokeColor:'{color}', strokeWidth: 2}});")
+    for command in commands:
+        print(command)
     print('</script>')
 
-def makePolarPlotPosNeg(func, maxrad, legend='', p='xy', width=300, height=300, npoints=180, linewidth=2):
-    i = random.randint(0, 100000)
-    print('<div class="plot">')
-    print('<div id="box%d" class="jxgbox" style="width: %dpx; height: %dpx; display:inline-block;"></div>' % (i, width, height))
-    print('<br />%s</div>' % legend)
-    print('<script type="text/javascript">')
-    print('var b = JXG.JSXGraph.initBoard(\'box%d\', {boundingbox: [-%f, %f, %f, -%f], axis:true, showcopyright: 0});'
-          % (i, maxrad, maxrad, maxrad, maxrad))
 
-    u = np.linspace(0, np.pi, npoints)
-    r = list(map(lambda x: max(0, func(x)), u))
-    if (p == "xy"):
-        x1 = r * np.cos(u)
-        y1 = r * np.sin(u)
-    else:
-        y1 = r * np.cos(u)
-        x1 = r * np.sin(u)
-    r = list(map(lambda x: max(0, -func(x)), u))
-    if (p == "xy"):
-        x2 = r * np.cos(u)
-        y2 = r * np.sin(u)
-    else:
-        y2 = r * np.cos(u)
-        x2 = r * np.sin(u)
-
-    writePolarPlotData (x1, y1, "1")
-    writePolarPlotData (x2, y2, "2")
-    print("b.create('curve', [dataX1,dataY1], {strokeColor:'green', strokeWidth: %d});" % (linewidth))
-    print("b.create('curve', [dataX2,dataY2], {strokeColor:'red', strokeWidth: %d});" % (linewidth))
-    print('</script>')
-
-def makePolarPlot2(func, maxrad, legend='', p='xy', width=300, height=300, npoints=180, linewidth=2):
-    i = random.randint(0, 100000)
-    print('<div class="plot">')
-    print('<div id="box%d" class="jxgbox" style="width: %dpx; height: %dpx; display:inline-block;"></div>' % (i, width, height))
-    print('<br />%s</div>' % legend)
-    print('<script type="text/javascript">')
-    print('var b = JXG.JSXGraph.initBoard(\'box%d\', {boundingbox: [-%f, %f, %f, -%f], axis:true, showcopyright: 0});'
-          % (i, maxrad, maxrad, maxrad, maxrad))
-
-    u = np.linspace(0, np.pi, npoints)
-    bounds = [func(angle) for angle in u]
-    rmin = np.array([b.minimum for b in bounds])
-    rmax = np.array([b.maximum for b in bounds])
-    x, y = np.cos(u), np.sin(u)
-    if p != "xy":
-        x, y = y, x
-
-    writePolarPlotData(rmin * x, rmin * y, "1")
-    writePolarPlotData(rmax * x, rmax * y, "2")
-    print("b.create('curve', [dataX1,dataY1], {strokeColor:'green', strokeWidth: %d});" % (linewidth))
-    print("b.create('curve', [dataX2,dataY2], {strokeColor:'blue', strokeWidth: %d});" % (linewidth))
-    print('</script>')
-
-def makePolarPlot3(func, maxrad, legend='', p='xy', width=300, height=300, npoints=180, linewidth=2):
-    i = random.randint(0, 100000)
-    print('<div class="plot">')
-    print('<div id="box%d" class="jxgbox" style="width: %dpx; height: %dpx; display:inline-block;"></div>' % (i, width, height))
-    print('<br />%s</div>' % legend)
-    print('<script type="text/javascript">')
-    print('var b = JXG.JSXGraph.initBoard(\'box%d\', {boundingbox: [-%f, %f, %f, -%f], axis:true, showcopyright: 0});'
-          % (i, maxrad, maxrad, maxrad, maxrad))
-
-    u = np.linspace(0, np.pi, npoints)
-    neg, pos, maximum = np.array([_poisson_radii(func(angle)) for angle in u]).T
-    x, y = np.cos(u), np.sin(u)
-    if p != "xy":
-        x, y = y, x
-
-    writePolarPlotData(neg * x, neg * y, "1")
-    writePolarPlotData(pos * x, pos * y, "2")
-    writePolarPlotData(maximum * x, maximum * y, "3")
-    print("b.create('curve', [dataX1,dataY1], {strokeColor:'red', strokeWidth: %d});" % (linewidth))
-    print("b.create('curve', [dataX2,dataY2], {strokeColor:'green', strokeWidth: %d});" % (linewidth))
-    print("b.create('curve', [dataX3,dataY3], {strokeColor:'blue', strokeWidth: %d});" % (linewidth))
-    print('</script>')
+def _plot_planes(tensor, property_name, maxrad, legend):
+    for plane in ("xy", "xz", "yz"):
+        curves = sample_polar(tensor, property_name, plane)
+        _plot_curves(curves, maxrad, f"{legend} in ({plane}) plane")
 
 
 ################################################################################################
@@ -707,15 +466,15 @@ def ELATE_main_2D(elas, result, sysname, outbuffer):
 
     print("<h2>Spatial dependence of Young's modulus</h2>")
     m = 1.2 * result.young.maximum.value
-    makePolarPlot(elas.young, m, "Young's modulus", width=500, height=500, npoints=180)
+    _plot_curves(sample_polar(elas, "young"), m, "Young's modulus", size=500)
 
     print("<h2>Spatial dependence of shear modulus</h2>")
     m = 1.2 * result.shear.maximum.value
-    makePolarPlot(elas.shear, m, "Shear modulus", width=500, height=500, npoints=180)
+    _plot_curves(sample_polar(elas, "shear"), m, "Shear modulus", size=500)
 
     print("<h2>Spatial dependence of Poisson's ratio</h2>")
     m = 1.2 * max(abs(point.value) for point in result.poisson)
-    makePolarPlotPosNeg(elas.poisson, m, "Poisson's ratio", width=500, height=500, npoints=180)
+    _plot_curves(sample_polar(elas, "poisson"), m, "Poisson's ratio", size=500)
 
     return finishWebPage(outbuffer)
 
@@ -802,9 +561,7 @@ def ELATE_main_3D(elas, result, matrix, sysname, outbuffer):
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "young"))
     m = 1.2 * result.young.maximum.value
-    makePolarPlot(lambda phi: elas.young(np.pi / 2, phi), m, "Young's modulus in (xy) plane", "xy")
-    makePolarPlot(lambda theta: elas.young(theta, 0), m, "Young's modulus in (xz) plane", "xz")
-    makePolarPlot(lambda theta: elas.young(theta, np.pi / 2), m, "Young's modulus in (yz) plane", "yz")
+    _plot_planes(elas, "young", m, "Young's modulus")
 
     print("<h2>Spatial dependence of linear compressibility</h2>")
     print("""<form id="elastic" action="/wait3D" method="post" target="_blank">
@@ -814,12 +571,7 @@ def ELATE_main_3D(elas, result, matrix, sysname, outbuffer):
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "lc"))
     m = 1.2 * max(abs(point.value) for point in result.compressibility)
-    makePolarPlotPosNeg(lambda phi: elas.linear_compressibility(np.pi / 2, phi), m,
-                        "linear compressibility in (xy) plane", "xy")
-    makePolarPlotPosNeg(lambda theta: elas.linear_compressibility(theta, 0), m,
-                        "linear compressibility in (xz) plane", "xz")
-    makePolarPlotPosNeg(lambda theta: elas.linear_compressibility(theta, np.pi / 2), m,
-                        "linear compressibility in (yz) plane", "yz")
+    _plot_planes(elas, "compressibility", m, "linear compressibility")
 
     print("<h2>Spatial dependence of shear modulus</h2>")
     print("""<form id="elastic" action="/wait3D" method="post" target="_blank">
@@ -829,9 +581,7 @@ def ELATE_main_3D(elas, result, matrix, sysname, outbuffer):
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "shear"))
     m = 1.2 * result.shear.maximum.value
-    makePolarPlot2(lambda x: elas.shear_bounds(np.pi / 2, x), m, "Shear modulus in (xy) plane", "xy")
-    makePolarPlot2(lambda x: elas.shear_bounds(x, 0), m, "Shear modulus in (xz) plane", "xz")
-    makePolarPlot2(lambda x: elas.shear_bounds(x, np.pi / 2), m, "Shear modulus in (yz) plane", "yz")
+    _plot_planes(elas, "shear", m, "Shear modulus")
 
     print("<h2>Spatial dependence of Poisson's ratio</h2>")
     print("""<form id="elastic" action="/wait3D" method="post" target="_blank">
@@ -841,9 +591,7 @@ def ELATE_main_3D(elas, result, matrix, sysname, outbuffer):
                 <br /><input type="submit" style="font-size: 100%%; color: #b02020;" value="Visualize in 3D">
             </form>""" % (matrix, sysname, "poisson"))
     m = 1.2 * max(abs(point.value) for point in result.poisson)
-    makePolarPlot3(lambda x: elas.poisson_bounds(np.pi / 2, x), m, "Poisson's ratio in (xy) plane", "xy")
-    makePolarPlot3(lambda x: elas.poisson_bounds(x, 0), m, "Poisson's ratio in (xz) plane", "xz")
-    makePolarPlot3(lambda x: elas.poisson_bounds(x, np.pi / 2), m, "Poisson's ratio in (yz) plane", "yz")
+    _plot_planes(elas, "poisson", m, "Poisson's ratio")
 
     print("</div>")
     return finishWebPage(outbuffer)
@@ -913,7 +661,7 @@ def YOUNG3D(matrix, sysname):
     if elas is None:
         return finishWebPage(outbuffer)
 
-    make3DPlot(elas.young, "Young's modulus")
+    _plot_surfaces(elas, "young", "Young's modulus")
 
     print('<h3>Input: stiffness matrix (coefficients in GPa) of %s</h3>' % (sysname))
     print('<pre>')
@@ -937,7 +685,7 @@ def LC3D(matrix, sysname):
     if elas is None:
         return finishWebPage(outbuffer)
 
-    make3DPlotPosNeg(elas.linear_compressibility, "Linear compressiblity")
+    _plot_surfaces(elas, "compressibility", "Linear compressiblity")
 
     print('<h3>Input: stiffness matrix (coefficients in GPa) of %s</h3>' % (sysname))
     print('<pre>')
@@ -961,7 +709,7 @@ def SHEAR3D(matrix, sysname):
     if elas is None:
         return finishWebPage(outbuffer)
 
-    make3DPlot2(elas.shear_bounds, "Shear modulus")
+    _plot_surfaces(elas, "shear", "Shear modulus")
 
     print('<h3>Input: stiffness matrix (coefficients in GPa) of %s</h3>' % (sysname))
     print('<pre>')
@@ -985,7 +733,7 @@ def POISSON3D(matrix, sysname):
     if elas is None:
         return finishWebPage(outbuffer)
 
-    make3DPlot3(elas.poisson_bounds, "Poisson's ratio")
+    _plot_surfaces(elas, "poisson", "Poisson's ratio")
 
     print('<h3>Input: stiffness matrix (coefficients in GPa) of %s</h3>' % (sysname))
     print('<pre>')

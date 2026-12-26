@@ -20,16 +20,16 @@ def test_polar_plots(matrix, nplots):
     assert page.count("JXG.JSXGraph.initBoard(") == nplots
 
 
-@pytest.mark.parametrize("job, plot", [
-    ("young", "make3DPlot"), ("lc", "make3DPlotPosNeg"),
-    ("shear", "make3DPlot2"), ("poisson", "make3DPlot3"),
+@pytest.mark.parametrize("job, traces", [
+    ("young", 1), ("lc", 2), ("shear", 2), ("poisson", 3),
 ])
-def test_orthorhombic_surfaces(monkeypatch, job, plot):
+def test_orthorhombic_surfaces(monkeypatch, job, traces):
     # Exercise the web entry point and the real sampler on a small grid.
-    monkeypatch.setattr(elate, plot, partial(getattr(elate, plot), npoints=5))
+    monkeypatch.setattr(elate, "sample_surface", partial(elate.sample_surface, npoints=5))
     with redirect_stdout(StringIO()):
         page = elate.plot3D(examples_3D["MIL-53"], "MIL-53", job)
     assert "Plotly.newPlot(" in page
+    assert page.count("type: 'surface'") == traces
     assert "var isOrtho = 1" in page
 
 

@@ -1,9 +1,13 @@
+from contextlib import redirect_stdout
+from functools import partial
+from io import StringIO
 from math import pi
 
 import pytest
 from numpy.testing import assert_allclose
 
-from ELATE import Bounds, elate
+from ELATE import Bounds, elate, from_matrix, sample_polar, sample_surface
+from ELATE.refdata import examples_3D
 
 
 @pytest.mark.parametrize("minimum, maximum, expected", [
@@ -13,30 +17,20 @@ from ELATE import Bounds, elate
 ])
 def test_poisson_plots_split_only_the_minimum(monkeypatch, minimum, maximum, expected):
     bounds = Bounds(minimum, maximum, 0, pi / 2)
-    curves, surfaces = [], []
+    tensor = from_matrix(examples_3D["MIL-53"])
+    monkeypatch.setattr(tensor, "poisson_bounds", lambda theta, phi: bounds)
 
     # At zero polar angle the signed radius is x in the xy plot and z in 3D.
-    def curve(x, y, suffix):
-        curves.append(x[0])
-
-    def surface(x, y, z, text, color, opacity):
-        surfaces.append(z[0][0])
-
-    monkeypatch.setattr(elate, "writePolarPlotData", curve)
-    monkeypatch.setattr(elate, "write3DPlotData", surface)
-    elate.makePolarPlot3(lambda angle: bounds, 1, npoints=3)
-    elate.make3DPlot3(lambda theta, phi: bounds, "Poisson's ratio", npoints=3)
-    assert_allclose(curves, expected)
-    assert_allclose(surfaces, expected)
+    curves = sample_polar(tensor, "poisson", npoints=3)
+    surfaces = sample_surface(tensor, "poisson", npoints=3)
+    branches = ("negative_minimum", "positive_minimum", "maximum")
+    assert_allclose([curves[key].x[0] for key in branches], expected)
+    assert_allclose([surfaces[key].z[0, 0] for key in branches], expected)
 
 
 def test_shear_surface_labels(monkeypatch):
-    labels = []
-
-    def surface(x, y, z, text, color, opacity=1):
-        labels.append(text[0][0])
-
-    monkeypatch.setattr(elate, "write3DPlotData", surface)
-    elate.make3DPlot2(lambda theta, phi: Bounds(3.5, 7.5, 0, pi / 2), npoints=3)
-    assert "3.5GPa" in labels[0]
-    assert "7.5GPa" in labels[1]
+    monkeypatch.setattr(elate, "sample_surface", partial(sample_surface, npoints=3))
+    with redirect_stdout(StringIO()):
+        page = elate.plot3D(examples_3D["MIL-53"], "MIL-53", "shear")
+    assert "'G'+'min'.sub()+' = 7.2GPa," in page
+    assert "'G'+'max'.sub()+' = 39.5GPa," in page
