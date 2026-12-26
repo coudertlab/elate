@@ -370,9 +370,31 @@ class Elastic:
         """Find the global extrema of Young's modulus over theta and phi."""
         return _directional_extrema(self.young)
 
+    def _compressibility_tensor(self):
+        """Contract the Cartesian compliance with the identity, in TPa^-1."""
+        return 1000 * np.einsum("ijkk->ij", self.Smat)
+
     def compressibility_extrema(self) -> Extrema:
-        """Find the global extrema of linear compressibility over theta and phi."""
-        return _directional_extrema(self.linear_compressibility)
+        """Return the extreme linear compressibilities in TPa^-1 and their axes."""
+        # Hydrostatic pressure p gives stress -p delta_kl and hence strain
+        # epsilon_ij = -p sum_k S_ijkk. Along a unit vector n we have
+        #   beta(n) = -n^T epsilon n / p = n^T B n,
+        # where B_ij = sum_k S_ijkk. Multiply by 1000 for GPa^-1 to TPa^-1.
+        # The minor symmetry S_ijkk = S_jikk makes B symmetric. In its
+        # orthonormal eigenbasis u_i, beta(n) = sum_i lambda_i (n . u_i)^2.
+        # The nonnegative weights sum to one, so the extreme eigenvalues
+        # are the global extrema, attained along their respective eigenvectors.
+        values, axes = np.linalg.eigh(self._compressibility_tensor())
+
+        def extremum(index):
+            # Either sign of an axis is valid, as is any unit vector in
+            # the eigenspace of a repeated eigenvalue.
+            x, y, z = axes[:, index]
+            theta = math.atan2(math.hypot(x, y), z)
+            phi = math.atan2(y, x) % (2 * math.pi)
+            return Extremum((theta, phi), float(values[index]))
+
+        return Extrema(extremum(0), extremum(-1))
 
     def shear_extrema(self) -> Extrema:
         """Find the global extrema of shear modulus over theta, phi and chi."""
@@ -423,6 +445,11 @@ class ElasticOrtho(Elastic):
         s13 = self.Smat[0][0][2][2]
         s23 = self.Smat[1][1][2][2]
         return 1000 * (ct2 * (s13 + s23 + s33) + (cf2 * (s11 + s12 + s13) + (s12 + s22 + s23) * (1 - cf2)) * (1 - ct2))
+
+    def _compressibility_tensor(self):
+        # Match linear_compressibility even when isOrthorhombic() has
+        # accepted small nonzero couplings within its tolerance.
+        return np.diag(super()._compressibility_tensor().diagonal())
 
     def shear(self, theta, phi, chi):
         ct = math.cos(theta)

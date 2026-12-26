@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from elasticipy.spherical_function import sph2cart
 from elasticipy.tensors.elasticity import StiffnessTensor
+from elasticipy.tensors.stress_strain import StressTensor
 from numpy.testing import assert_allclose
 from scipy.optimize import minimize_scalar
 
@@ -57,6 +58,23 @@ def test_directional_properties_against_elasticipy(name, implementation, theta, 
     # ELATE reports linear compressibility in TPa^-1 for stiffnesses in GPa.
     lc = 1000 * reference.linear_compressibility.eval_spherical(phi, theta)
     assert_allclose(tensor.linear_compressibility(theta, phi), lc, rtol=1e-10)
+
+
+@pytest.mark.parametrize("name, implementation", TENSORS)
+def test_compressibility_extrema_against_elasticipy(name, implementation):
+    tensor = implementation(examples_3D[name])
+    reference = StiffnessTensor(tensor.CVoigt)
+
+    # Apply 1 GPa of hydrostatic pressure. The principal contractions
+    # give the principal compressibilities after conversion to TPa^-1.
+    strain = reference.inv() * StressTensor(-np.eye(3))
+    beta = -1000 * strain.principal_strains()
+    for point, expected in zip(tensor.compressibility_extrema(), (beta.min(), beta.max())):
+        assert_allclose(point.value, expected, rtol=1e-12)
+        # Check the principal direction without assuming a sign or a
+        # particular choice of basis for repeated principal strains.
+        n = np.array(loading_direction(*point.angles))
+        assert_allclose(-1000 * (strain.matrix @ n), point.value * n, rtol=1e-12, atol=1e-12)
 
 
 @pytest.mark.parametrize("implementation", [Elastic, ElasticOrtho])

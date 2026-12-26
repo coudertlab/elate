@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose
 
-from ELATE import Elastic, Elastic2D, ElasticOrtho, Extrema, Extremum
+from ELATE import Elastic, Elastic2D, ElasticOrtho, Extrema, Extremum, from_matrix
+from ELATE.elastic import loading_direction
 from ELATE.refdata import examples_2D, examples_3D
 
 
@@ -23,6 +24,34 @@ def test_loading_extrema(implementation):
     check_extrema(tensor.young_extrema(), tensor.young, 2, (0.8989675871065, 94.718189475))
     check_extrema(tensor.compressibility_extrema(), tensor.linear_compressibility, 2,
                   (-257.706556611, 445.427633630))
+
+
+@pytest.mark.parametrize("sign, expected, projections", [
+    (1, (2., 5.), (0., 1.)),
+    (-1, (1., 4.), (1., 0.)),
+])
+def test_compressibility_repeated_eigenvalue(sign, expected, projections):
+    # Each normal-shear coupling contributes half its Voigt value to B.
+    # In TPa^-1, B has diagonal 3 and off-diagonal entries +/-1. Changing
+    # the sign swaps the extrema along [111] and in its perpendicular plane.
+    compliance = 3 * np.eye(6)
+    compliance[:3, 3:] = compliance[3:, :3] = sign * 2 * np.eye(3)
+    tensor = Elastic(np.linalg.inv(compliance / 1000))
+    result = tensor.compressibility_extrema()
+    check_extrema(result, tensor.linear_compressibility, 2, expected)
+    axis = np.ones(3) / np.sqrt(3)
+    for point, projection in zip(result, projections):
+        assert_allclose(abs(axis @ loading_direction(*point.angles)), projection, atol=1e-12, rtol=0)
+
+
+def test_compressibility_orthorhombic_tolerance():
+    # The orthorhombic directional formula neglects the tiny yz shear.
+    matrix = np.eye(6)
+    matrix[0, 3] = matrix[3, 0] = 0.0009
+    tensor = from_matrix(matrix)
+    assert isinstance(tensor, ElasticOrtho)
+    check_extrema(tensor.compressibility_extrema(), tensor.linear_compressibility, 2,
+                  (1000., 1000. / (1 - 0.0009**2)))
 
 
 # NSI has competing minima, while K2TeO3 needs tight local convergence.
